@@ -1,1 +1,19 @@
-# farabi-servis-takip
+# Farabi Servis Takip
+
+Farabi doktor portalında (farabidoktor.ktu.edu.tr) seçtiğiniz yatan hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okuyup sabah özeti, uyarılar ve seyir tablosu gösteren kişisel bir kullanıcı betiği (Tampermonkey).
+
+- Okunan hasta verileri yalnızca kullandığınız tarayıcının Tampermonkey deposunda durur, hiçbir sunucuya gönderilmez.
+- Bu depoda hasta verisi yoktur; yalnızca betiğin kodu ve sahte verili testler bulunur.
+
+## Kurulum (her cihazda bir kez)
+
+1. Tarayıcınıza Tampermonkey eklentisini kurun (iPhone'da Safari için "Userscripts" uygulaması).
+2. Şu bağlantıyı açın ve "Yükle" / "Güncelle"ye basın:
+   https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
+3. Farabi hasta listesi sayfasını yenileyin.
+
+Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hemen almak için Tampermonkey panelinde "Güncellemeleri denetle").
+
+## Testler
+
+`node testler/tmtest.js farabi-servis-takip.user.js` — laboratuvar raporu okuma kurallarını örnek tablo düzenleriyle sınar.
