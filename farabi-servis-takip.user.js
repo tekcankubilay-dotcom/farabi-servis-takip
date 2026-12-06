@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.5.2
+// @version      1.5.3
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
@@ -598,7 +598,6 @@
     }
     // Kültürde dirençli bulunan antibiyotik hâlâ veriliyorsa
     const id = ilacDiyet(h);
-    if (id.var && !id.dvt.length && gunFarki(Date.now(), new Date(id.sonGun).getTime()) <= 1) out.push({ lvl: 'i', et: 'Kontrol', txt: 'DVT profilaksisi yok' });
     if (id.ab.length) {
       for (const r of Object.values(h.raporlar || {}).filter(r => raporSinifi(r) === 'mikro' && r.metin)) {
         const m = mikroCoz(r.metin);
@@ -665,7 +664,7 @@
     }).concat(oral);
   }
   const ANTIKOAGULAN = [
-    ['Enoksaparin', /enoksaparin|enoxaparin|enoks\b|enox\b|clexan|kleksan|klexan|lovenox|inhixa|[İi]nhixa/],
+    ['Enoksaparin', /enoksaparin|enoxaparin|(^|[^a-zçğöşü])enoks?|(^|[^a-zçğöşü])enox|clexan|kleksan|klexan|lovenox|inhixa|oksapar|oxapar/],
     ['DMAH', /(^|[^a-zçğöşü])(dmah|lmwh)([^a-zçğöşü]|$)|düşük molekül/],
     ['Tinzaparin', /tinzaparin|innohep/],
     ['Bemiparin', /bemiparin|hibor/],
@@ -681,7 +680,8 @@
   ];
   // Boşlukları silinmiş satırda aranan uzun, karışmayacak adlar
   const BITISIK_DVT = [
-    ['Enoksaparin', /enoksaparin|enoxaparin|clexane|inhixa|kleksan/],
+    ['Enoksaparin', /enoksaparin|enoxaparin|clexane|inhixa|kleksan|oksapar|oxapar/],
+    ['Asetilsalisilik asit', /asetilsalisilik|aspirin|coraspin|ecopirin/], ['Klopidogrel', /klopidogrel|clopidogrel|plavix/], ['Tikagrelor', /tikagrelor|ticagrelor|brilinta/],
     ['Tinzaparin', /tinzaparin|innohep/], ['Bemiparin', /bemiparin/], ['Dalteparin', /dalteparin|fragmin/],
     ['Nadroparin', /nadroparin|fraxiparin/], ['Fondaparinuks', /fondaparin|arixtra/],
     ['Rivaroksaban', /rivaroksaban|rivaroxaban|xarelto/], ['Apiksaban', /apiksaban|apixaban|eliquis/],
@@ -704,7 +704,7 @@
     ['Ranitidin', /ranitidin|ulcuran/],
   ];
   const ANTIPLATELET = [
-    ['Asetilsalisilik asit', /asetilsalisilik|aspirin|coraspin|ecopirin|(^|[^a-zçğıöşü])asa([^a-zçğıöşü]|$)/],
+    ['Asetilsalisilik asit', /asetilsalisilik|aspirin|coraspin|ecopirin|(^|[^a-zçğıöşü])asa\s*(?:100|300|81)\b/],   // "ASA II" (anestezi sınıfı) sayılmaz
     ['Klopidogrel', /klopidogrel|clopidogrel|plavix|karum|pingel/],
     ['Tikagrelor', /tikagrelor|ticagrelor|brilinta/],
     ['Prasugrel', /prasugrel|effient/],
@@ -761,12 +761,36 @@
     }
     return { ab, diyet, dvt, ppi, ap };
   }
+  // Kan sulandırıcı / antiplatelet ilaçlar: hastanın son 2 gündeki bütün metin raporlarında (ilaç raporu, gözlem formu,
+  // order, diğer) ilaç adı aranır; bulunan her ilaç bir kez, bulunduğu belgeyle yazılır.
+  const KAN_ILACLARI = () => ANTIKOAGULAN.concat(ANTIPLATELET);
+  function kanIlaclari(h) {
+    const raporlar = Object.values(h.raporlar || {}).filter(r => r.metin && !['mikro', 'rad', 'kons', 'ameliyat'].includes(raporSinifi(r)));
+    if (!raporlar.length) return [];
+    const g = r => gunAnahtar(r.zaman || r.tarih || r.okunma);
+    const son = raporlar.map(g).sort().at(-1);
+    const bul = new Map();
+    for (const r of raporlar.filter(r => gunFarki(new Date(son).getTime(), new Date(g(r)).getTime()) <= 1).sort((a, b) => (b.zaman || b.tarih || 0) - (a.zaman || a.tarih || 0))) {
+      for (const l of trDuzelt(r.metin).split('\n').map(x => x.trim()).filter(Boolean)) {
+        const k = kucuk(l), bitisik = k.replace(/[\s.\-]+/g, '');
+        if (KESILDI_RE.test(k)) continue;
+        const kes = l.length > 110 ? l.slice(0, 110) + '…' : l;
+        for (const [ad, re] of KAN_ILACLARI()) {
+          if (bul.has(ad)) continue;
+          const m = k.match(re);
+          if (m) { const bas = m.index + m[0].search(/[a-zçğıöşü]/); const yazilan = (k.slice(bas).match(/^[a-zçğıöşü]+/) || [''])[0]; const ok = yazilan.length >= 4 && !ad.toLocaleLowerCase('tr').startsWith(yazilan) ? ' (' + yazilan.charAt(0).toLocaleUpperCase('tr') + yazilan.slice(1) + ')' : ''; bul.set(ad, { ad: ad + ok, satir: kes, kaynak: r.baslik }); }
+        }
+        for (const [ad, re] of BITISIK_DVT) if (!bul.has(ad) && !/çorap/.test(ad) && re.test(bitisik)) bul.set(ad, { ad, satir: kes, kaynak: r.baslik });
+      }
+    }
+    return [...bul.values()];
+  }
   // Hastanın ilaç raporlarından: güncel antibiyotikler (kaçıncı gün) ve son diyet bilgisi
   function ilacDiyet(h) {
     const raporlar = Object.values(h.raporlar || {}).filter(r => raporSinifi(r) === 'ilac' && r.metin && turAcikMi(r.tur, r.baslik))
       .map(r => ({ r, g: gunAnahtar(r.zaman || r.tarih || r.okunma), ...ilacRaporuCoz(r) }))
       .sort((a, b) => a.g < b.g ? -1 : a.g > b.g ? 1 : (a.r.okunma || 0) - (b.r.okunma || 0));
-    if (!raporlar.length) return { var: false, ab: [], diyet: [], dvt: [], ppi: [], ap: [], sonGun: null, ilkGun: null };
+    if (!raporlar.length) { const kan = kanIlaclari(h); return { var: kan.length > 0, ab: [], diyet: [], dvt: kan, sonGun: null, ilkGun: null, okunanlar: [] }; }
     const gunler = [...new Set(raporlar.map(x => x.g))];
     const sonGun = gunler.at(-1), ilkGun = gunler[0];
     const gunde = g => raporlar.filter(x => x.g === g);
@@ -793,7 +817,7 @@
     const sonUrl = (sonRap.at(-1) || {}).r;
     const okunanlar = [...new Set(sonRap.map(x => x.r.baslik))];
     const gozlemOkundu = sonRap.some(x => gozlemFormuMu(x.r.tur, x.r.baslik));
-    return { var: true, ab, diyet, diyetGun, sonGun, ilkGun, dvt, ppi: topla('ppi'), ap: topla('ap'), okunanlar, gozlemOkundu, kaynak: sonUrl ? { url: sonUrl.url, baslik: sonUrl.baslik } : null };
+    return { var: true, ab, diyet, diyetGun, sonGun, ilkGun, dvt: kanIlaclari(h), okunanlar, gozlemOkundu, kaynak: sonUrl ? { url: sonUrl.url, baslik: sonUrl.baslik } : null };
   }
   const abNorm = s => kucuk(s).replace(/[^a-zçğıöşü]/g, '');
   function abEtiket(a) { return a.ad; }
@@ -1196,7 +1220,7 @@
       const p = pod(h);
       return { h, liste, seri, sira: sayac(liste).k * 100 + sayac(liste).w * 10 + sayac(liste).i, html: `<tr class="cl" data-id="${esc(h.id)}">
         <td><span class="oda">${esc(h.oda || '—')}</span></td>
-        <td><b>${esc(h.ad)}</b>${(() => { const id = ilacDiyet(h); return id.var ? `<div class="mu" style="font-size:12px">${!id.dvt.length ? '<b style="color:var(--in)">DVT prof. yok</b> · ' : ''}${id.ab.length ? '<b>AB:</b> ' + esc(id.ab.map(abEtiket).join(', ')) : ''}${id.ab.length && id.diyet.length ? ' · ' : ''}${id.diyet.length ? '<b>Diyet:</b> ' + esc(id.diyet[0].slice(0, 40)) : ''}</div>` : ''; })()}<div class="mu">${p != null ? 'POD ' + p + ' · ' : ''}${esc((h.dr || '').replace(/^(PROF\.|DOÇ\.|DR\.ÖĞR\.ÜYE\.|DR\.)\s*(DR\.)?\s*/i, ''))}</div></td>
+        <td><b>${esc(h.ad)}</b>${(() => { const id = ilacDiyet(h); return id.var ? `<div class="mu" style="font-size:12px">${id.dvt.length ? '<b>Kan sul.:</b> ' + esc(id.dvt.map(a => a.ad).join(', ')) + (id.ab.length || id.diyet.length ? ' · ' : '') : ''}${id.ab.length ? '<b>AB:</b> ' + esc(id.ab.map(abEtiket).join(', ')) : ''}${id.ab.length && id.diyet.length ? ' · ' : ''}${id.diyet.length ? '<b>Diyet:</b> ' + esc(id.diyet[0].slice(0, 40)) : ''}</div>` : ''; })()}<div class="mu">${p != null ? 'POD ' + p + ' · ' : ''}${esc((h.dr || '').replace(/^(PROF\.|DOÇ\.|DR\.ÖĞR\.ÜYE\.|DR\.)\s*(DR\.)?\s*/i, ''))}</div></td>
         <td style="min-width:240px">${alHTML(liste) || '<span class="q">—</span>'}</td>
         ${OZET_SUTUN.map(k => { const s = seri[k]; const son = s.at(-1); const eski = son && gunFarki(Date.now(), son.t) > 1; return `<td class="n" ${son ? `title="${esc(gunEtiket(son.g))} ${son.onceki ? '' : saat(son.t)}"` : ''}>${son ? (eski ? '<span class="q">' + fmt(son.v) + '</span>' : deger(son, ANAHTAR.find(a => a.k === k)) + ok(s)) : '<span class="q">—</span>'}</td>`; }).join('')}
         <td class="n">${(h.yapilacak || []).filter(t => !t.ok).length || ''}</td></tr>` };
@@ -1212,7 +1236,7 @@
     const sirali = S.oncelik ? satirlar.slice().sort((a, b) => b.sira - a.sira) : satirlar;
     const kart = ({ h, liste, seri }) => {
       const p = pod(h), id = ilacDiyet(h), is = (h.yapilacak || []).filter(t => !t.ok).length;
-      const etiket = id.var ? `${!id.dvt.length ? '<span class="tg kr">DVT profilaksisi yok</span>' : ''}${id.ab.length ? `<span class="tg">AB: ${esc(id.ab.map(abEtiket).join(', '))}</span>` : ''}${id.diyet.length ? `<span class="tg">${esc(id.diyet[0].slice(0, 40))}</span>` : ''}` : '';
+      const etiket = id.var ? `${id.dvt.length ? `<span class="tg">${esc(id.dvt.map(a => a.ad).join(', '))}</span>` : ''}${id.ab.length ? `<span class="tg">AB: ${esc(id.ab.map(abEtiket).join(', '))}</span>` : ''}${id.diyet.length ? `<span class="tg">${esc(id.diyet[0].slice(0, 40))}</span>` : ''}` : '';
       const lablar = OZET_SUTUN.filter(k => seri[k].length).slice(0, dar() ? 6 : 10).map(k => { const son = seri[k].at(-1); const eski = gunFarki(Date.now(), son.t) > 1; return `<div><span class="k">${k}</span>${eski ? '<span class="q">' + fmt(son.v) + '</span>' : deger(son, ANAHTAR.find(a => a.k === k)) + ok(seri[k])}</div>`; }).join('');
       return `<div class="pc ${duzey(liste)}" data-id="${esc(h.id)}"><div class="h"><span class="oda">${esc(h.oda || '—')}</span><b>${esc(h.ad)}</b><span class="r">${p != null ? 'POD ' + p + ' · ' : ''}${esc((h.dr || '').replace(/^(PROF\.|DOÇ\.|DR\.ÖĞR\.ÜYE\.|DR\.)\s*(DR\.)?\s*/i, ''))}</span></div>
         ${etiket ? `<div class="tags">${etiket}</div>` : ''}
@@ -1243,7 +1267,7 @@
     if (p != null) out.push(k('Ameliyat sonrası', 'POD ' + p));
     if (id.var) {
       out.push(k('Antibiyotik', id.ab.length ? esc(id.ab.map(abEtiket).join(', ')) : 'raporda yok'));
-      out.push(k('DVT profilaksisi', id.dvt.length ? esc(id.dvt.map(a => a.ad).join(', ')) : (id.gozlemOkundu ? 'ilaç raporu ve gözlem formunda yok' : 'ilaç raporunda yok, gözlem formu bulunamadı'), !id.dvt.length));
+      out.push(k('Antikoagülan / antiplatelet', id.dvt.length ? esc(id.dvt.map(a => a.ad).join(', ')) : 'ilaçlarda yok'));
       out.push(k('Diyet', id.diyet.length ? esc(id.diyet[0].slice(0, 40)) : '—'));
     }
     const m = mikro && mikro[0];
@@ -1274,9 +1298,9 @@
       ${(h.ameliyatlar || []).length ? `<div class="card" style="padding:9px 14px">${h.ameliyatlar.slice().reverse().map(a => `<div class="row" style="padding:3px 0"><b style="white-space:nowrap">${a.tarih ? a.tarih.split('-').reverse().join('.') : '?'}</b><span>${esc(a.ad || a.baslik)}</span>${a.tarih ? `<span class="mu">POD ${gunFarki(Date.now(), new Date(a.tarih).getTime())}</span>` : ''}${kaynakLink(a.url, a.baslik)}<details style="flex-basis:100%"><summary>Ameliyat notu</summary><div class="raw">${esc(a.metin || '')}</div></details></div>`).join('')}</div>` : ''}
       ${ozetKutucuklari(h, mikro)}
       ${liste.length ? `<div class="card" style="padding:10px 12px 6px">${alHTML(liste)}</div>` : ''}
-      ${(() => { const id = ilacDiyet(h); if (!id.var) return ''; const satir = (et, l, yokNot) => `<div style="margin-bottom:6px"><b>${et}:</b> ${l.length ? l.map(a => `<span class="al i" title="${esc((a.kaynak ? a.kaynak + ': ' : '') + a.satir)}">${esc(a.ad)}</span>`).join('') + (yokNot ? ` <span class="mu">(${esc([...new Set(l.map(a => a.kaynak).filter(Boolean))].join(', '))})</span>` : '') : `<span class="${yokNot ? 'al w' : 'mu'}">yok</span>${yokNot ? ` <span class="mu">(bakılan: ${esc((id.okunanlar || []).join(', '))}${id.gozlemOkundu ? '' : ' · hemşire gözlem formu bulunamadı'})</span>` : ''}`}</div>`;
-        return `<div class="card"><h2>İlaç ve diyet<span class="r">ilaç raporu ${gunEtiket(id.sonGun)} · ${id.kaynak ? kaynakLink(id.kaynak.url, id.kaynak.baslik) : ''}</span></h2><div style="padding:10px 14px">
-        ${satir('Antikoagülan / DVT profilaksisi', id.dvt, true)}${satir('Mide koruyucu', id.ppi)}${satir('Antiplatelet', id.ap)}
+      ${(() => { const id = ilacDiyet(h); if (!id.var) return ''; const satir = (et, l, yokNot) => `<div style="margin-bottom:6px"><b>${et}:</b> ${l.length ? l.map(a => `<span class="al i" title="${esc((a.kaynak ? a.kaynak + ': ' : '') + a.satir)}">${esc(a.ad)}</span>`).join('') + (yokNot ? ` <span class="mu">(${esc([...new Set(l.map(a => a.kaynak).filter(Boolean))].join(', '))})</span>` : '') : `<span class="mu">ilaçlarda bulunamadı</span>`}</div>`;
+        return `<div class="card"><h2>İlaç ve diyet<span class="r">${id.sonGun ? "ilaç raporu " + gunEtiket(id.sonGun) + " · " : ""}${id.kaynak ? kaynakLink(id.kaynak.url, id.kaynak.baslik) : ''}</span></h2><div style="padding:10px 14px">
+        ${satir('Antikoagülan / antiplatelet', id.dvt, true)}
         <div style="margin-bottom:6px"><b>Antibiyotik:</b> ${id.ab.length ? id.ab.map(a => `<span class="al i" title="${esc(a.satir)}">${esc(a.ad)}</span>`).join('') : '<span class="mu">raporda antibiyotik bulunamadı</span>'}</div>
         <div><b>Diyet:</b> ${id.diyet.length ? id.diyet.map(esc).join(' · ') + (id.diyetGun !== id.sonGun ? ` <span class="mu">(${gunEtiket(id.diyetGun)} tarihli rapordan)</span>` : '') : '<span class="mu">raporlarda "Rejim" ifadesi bulunamadı</span>'}</div>
         ${id.ab.length ? `<details><summary>Antibiyotiklerin geçtiği satırlar</summary><div class="raw">${esc(id.ab.map(a => a.satir).join('\n'))}</div></details>` : ''}
@@ -1405,7 +1429,7 @@
         const anahtar = ['Hb', 'WBC', 'PLT', 'CRP', 'Kre', 'K'].map(kk => { const d = ANAHTAR.find(a => a.k === kk); const t = r.testler.find(t => d.re.test(t.ad) && !(d.haric || []).includes(testGrubu(t, r))); return t ? `${kk} ${fmt(t.v)}` : null; }).filter(Boolean);
         durum = `okundu · ${r.testler.length} test · <span class="q">grup: ${esc(grup)}</span>${anahtar.length ? `<br><b>${esc(anahtar.join(' · '))}</b>` : ''}${onizleme(r.testler.map(t => `${t.ad} | ${t.v ?? t.ham} ${t.bayrak} | ${t.birim} | ${t.ref}`).join('\n'))}`;
       }
-      else if (raporSinifi(r) === 'ilac') { const c = ilacRaporuCoz(r); durum = `okundu · ${gozlemFormuMu(r.tur, r.baslik) ? 'gözlem formu' : 'ilaç/diyet'} · <span class="q">${c.ab.size} antibiyotik, DVT ${c.dvt.size ? 'var (' + esc([...c.dvt.keys()].join(', ')) + ')' : 'yok'}${(r.metin || '').replace(/\s/g, '').length < 80 ? ' · <b>metin neredeyse boş, taranmış (resim) belge olabilir</b>' : ''}, PPI ${c.ppi.size ? 'var' : 'yok'}${c.diyet.length ? ', ' + esc(c.diyet.join(' / ')) : ', rejim yok'}</span>${onizleme(r.metin)}`; }
+      else if (raporSinifi(r) === 'ilac') { const c = ilacRaporuCoz(r); durum = `okundu · ${gozlemFormuMu(r.tur, r.baslik) ? 'gözlem formu' : 'ilaç/diyet'} · <span class="q">${c.ab.size} antibiyotik${(r.metin || '').replace(/\s/g, '').length < 80 ? ' · <b>metin neredeyse boş, taranmış (resim) belge olabilir</b>' : ''}${c.diyet.length ? ', ' + esc(c.diyet.join(' / ')) : ', rejim yok'}</span>${onizleme(r.metin)}`; }
       else if (['mikro', 'rad', 'kons'].includes(raporSinifi(r)) || METIN_RAPORU.test(`${k.tur} ${k.baslik}`)) durum = `okundu · metin · <span class="q">sınıf: ${esc(raporSinifi(r))}</span>${onizleme(r.metin)}`;
       else durum = `<b style="color:var(--wa)">okundu ama tablo yok</b>${onizleme(r.metin)}`;
       return `<tr><td>${k.tarih ? k.tarih.toLocaleDateString('tr-TR') : '?'}</td><td>${esc(k.baslik)}</td><td class="q">${esc(k.tur)}</td><td class="q">${esc(k.raporNo || '')}</td>
@@ -1502,7 +1526,7 @@
         <p class="mu" style="margin:6px 0 0"><b>Çalışması için:</b> hasta listesi sekmesi açık kalmalı, Mac uykuya geçmemeli, Chrome'da bildirim izni açık olmalı.</p></div></div>
       <div class="card"><h2>Son güncelleme kaydı</h2><div style="padding:10px 14px"><div class="log">${esc(S.log.join('\n') || 'Kayıt yok.')}</div><p class="mu">Kayıtta hasta adı yer almaz.</p></div></div>
       <div class="card"><h2>Veriler</h2><div style="padding:10px 14px" class="row"><button class="btn" id="ht-tumu">Tüm verileri ve takip listesini sil</button><span class="mu" id="ht-msg">${SAKLAMA_GUN} gün güncellenmeyen ya da taburcu olalı ${SAKLAMA_GUN} gün geçen hastanın verisi kendiliğinden silinir.</span></div></div>
-      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.5.2')}</p>`;
+      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.5.3')}</p>`;
     v.querySelectorAll('input[data-tur]').forEach(c => c.onchange = () => { const a = turAyarlari(); a[c.dataset.tur] = { ...(a[c.dataset.tur] || {}), acik: c.checked }; gmSet(K.tur, a); });
     v.querySelector('#ht-oto').onchange = e => { gmSet(K.oto, +e.target.value); otoKur(); cizDurum(); };
     v.querySelector('#ht-bdz').onchange = e => gmSet(K.bildirimDuzey, e.target.value);
@@ -1577,7 +1601,7 @@
     const sinir = gunAnahtar(Date.now() - (ayar.gun - 1) * 864e5);
     const tarihStr = t => new Date(t).toLocaleDateString('tr-TR');
     const hucre = (v, ham, bayrak, kritik) => ({ v: v != null ? v : (ham || ''), s: kritik ? 4 : bayrak === 'H' ? 2 : bayrak === 'L' ? 3 : 0 });
-    const ozet = [['Oda', 'Hasta', ...(ayar.tamAd ? ['Protokol'] : []), 'Doktor', 'POD', 'Ameliyat', 'Antibiyotik', 'Diyet', 'Antikoagülan / DVT', 'Mide koruyucu', 'Antiplatelet', 'Uyarılar', ...OZET_SUTUN, 'Son lab', 'Açık işler', 'Not']];
+    const ozet = [['Oda', 'Hasta', ...(ayar.tamAd ? ['Protokol'] : []), 'Doktor', 'POD', 'Ameliyat', 'Antibiyotik', 'Diyet', 'Antikoagülan / antiplatelet', 'Uyarılar', ...OZET_SUTUN, 'Son lab', 'Açık işler', 'Not']];
     const lab = [['Oda', 'Hasta', 'Grup', 'Test', 'Tarih', 'Saat', 'Değer', 'Birim', 'Referans', 'H/L', 'Kaynak']];
     const tumGunler = []; for (let i = ayar.gun - 1; i >= 0; i--) tumGunler.push(gunAnahtar(Date.now() - i * 864e5));
     const seyir = [['Oda', 'Hasta', 'Grup', 'Test', 'Birim', ...tumGunler.map(g => g.split('-').reverse().slice(0, 2).join('.')), 'Referans']];
@@ -1589,7 +1613,7 @@
       const p = pod(h), am = (h.ameliyatlar || []).filter(a => a.tarih).at(-1);
       const sonLabT = Math.max(0, ...OZET_SUTUN.map(k => seri[k].at(-1)?.t || 0));
       ozet.push([odaH(h), adi(h), ...(ayar.tamAd ? [h.id] : []), h.dr || '', p != null ? p : '', am ? `${am.tarih.split('-').reverse().join('.')} ${am.ad || am.baslik}` : '',
-        ...(() => { const id = ilacDiyet(h); const ad = l => l.map(a => a.ad).join(', '); return [ad(id.ab), id.diyet.join(' · '), id.var ? (ad(id.dvt) || { v: 'yok', s: 3 }) : '', id.var ? (ad(id.ppi) || 'yok') : '', id.var ? (ad(id.ap) || 'yok') : '']; })(),
+        ...(() => { const id = ilacDiyet(h); const ad = l => l.map(a => a.ad).join(', '); return [ad(id.ab), id.diyet.join(' · '), id.var ? (ad(id.dvt) || 'yok') : '']; })(),
         liste.map(a => `${a.et}: ${a.txt}`).join('; '),
         ...OZET_SUTUN.map(k => { const s = seri[k].at(-1); const def = ANAHTAR.find(a => a.k === k); return s ? hucre(s.v, null, s.bayrak, kritikMi(def, s.v)) : ''; }),
         sonLabT ? new Date(sonLabT).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '',

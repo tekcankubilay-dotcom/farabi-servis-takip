@@ -18,4 +18,4 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 
 `node testler/tmtest.js farabi-servis-takip.user.js` — laboratuvar raporu okuma kurallarını örnek tablo düzenleriyle sınar.
 
-`node testler/dvttest.js farabi-servis-takip.user.js` — DVT profilaksisinin ilaç raporu ve hemşire gözlem formundan birlikte okunmasını sınar.
+`node testler/dvttest.js farabi-servis-takip.user.js` — hastanın ilaçlarında antikoagülan ve antiplatelet adlarının (Clexane, Enox, Oksapar, Ecopirin, Plavix…) bulunmasını sınar.
