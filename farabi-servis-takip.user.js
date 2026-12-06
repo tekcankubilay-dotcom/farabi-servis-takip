@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.5.0
+// @version      1.5.1
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
@@ -59,7 +59,12 @@
   const K = { tema: 'tema', ozetTablo: 'ozetTablo', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar' };
   // Varsayılan olarak okunmayacak rapor türleri (Ayarlar'dan değiştirilebilir)
   const VARSAYILAN_KAPALI = /EP[İI]KR[İI]Z|ONAM|ANAMNEZ|REÇETE|RECETE/i;
-  const ILAC_RAPORU = /İLAÇ|ILAC|GÖZLEM|GOZLEM|HASTA ANAL[İI]Z|Hasta Analiz|ANAL[İI]Z RAPOR|KAFA KA[GĞ]|TEDAV[İI] PLAN|Tedavi Plan/;
+  // İlaç/diyet okunan raporlar: ilaç raporu, ilaç gözlem, hemşire gözlem kağıdı, bakım planı… (büyük/küçük harf fark etmez)
+  const ILAC_RAPORU_K = /ilaç|ilac|gözlem|gozlem|hemşire|hemsire|hasta analiz|analiz rapor|kafa ka[gğ]|tedavi plan|bakim plan/;
+  const GOZLEM_FORMU_K = /gözlem|gozlem|hemşire|hemsire|bakim plan/;
+  const trKucuk = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i');
+  const ilacRaporuMu = (tur, baslik) => ILAC_RAPORU_K.test(trKucuk(`${tur} ${baslik}`));
+  const gozlemFormuMu = (tur, baslik) => GOZLEM_FORMU_K.test(trKucuk(`${tur} ${baslik}`)) && !/ilaç gözlem|ilac gözlem|ilac gozlem/.test(trKucuk(`${tur} ${baslik}`)) || /hemşire|hemsire/.test(trKucuk(`${tur} ${baslik}`));
   const ILAC_GUN = 3;           // ilaç/diyet raporları son kaç günden okunur
   const LAB_BENZERI = /HEMOGRAM|HEMATOLOJ|TAM KAN|KAN SAY|B[İI]YOK[İI]M|KOAG|KAN GAZ|LAB_|LABORATUVAR|[İI]DRAR|HORMON|TÜMÖR|TUMOR|SED[İI]M|PROKALS|CRP/i;
   const KONS_GUN = 7;
@@ -155,7 +160,7 @@
   function raporSinifi(r) {
     const s = `${r.tur} ${r.baslik}`;
     if (ameliyatNotuMu(r.tur, r.baslik)) return 'ameliyat';
-    if (ILAC_RAPORU.test(`${r.tur} ${r.baslik}`)) return 'ilac';
+    if (ilacRaporuMu(r.tur, r.baslik)) return 'ilac';
     if (konsMu(r.tur, r.baslik)) return 'kons';
     if (/M[İI]KRO|KÜLTÜR|KULTUR|kültür|Kültür/i.test(s)) return 'mikro';
     if (/\bBT\b|\bMR\b|MRG|TOMOGRAF|REZONANS|RADYO|USG|ULTRASON|GRAF[İI]|DOPPLER|MAMOGRAF|SKOP[İI]/i.test(s)) return 'rad';
@@ -398,7 +403,7 @@
     let zaman = kart.tarih?.getTime() || null;
     if (zm) { const d = trTarih(zm[1]); d.setHours(+zm[2], +zm[3]); zaman = d.getTime(); }
     const r = { surum: 2, url: kart.yol, saatVar: !!zm, no: kart.raporNo, tur: kart.tur, baslik: kart.baslik, sablon: kart.sablon, tarih: kart.tarih?.getTime() || null, zaman, pacs: kart.pacs, okunma: Date.now() };
-    const testler = ILAC_RAPORU.test(`${kart.tur} ${kart.baslik}`) ? [] : labAyristir(sayfalar);
+    const testler = ilacRaporuMu(kart.tur, kart.baslik) ? [] : labAyristir(sayfalar);
     if (testler.length) r.testler = testler; else r.metin = metin;
     return r;
   }
@@ -440,6 +445,7 @@
     const eski = h.raporlar[kartAnahtar(k)] || (k.raporNo && h.raporlar[k.raporNo] && h.raporlar[k.raporNo].tur === k.tur && h.raporlar[k.raporNo].baslik === k.baslik ? h.raporlar[k.raporNo] : null);
     if (!eski) return true;
     if (eski.testler && !eski.surum) return true;   // 0.7.0 ve öncesi: numune saati okunamamış olabilir
+    if (eski.testler && !eski.metin && ilacRaporuMu(k.tur, k.baslik)) return true;   // 1.4.1 ve öncesi: gözlem formu yanlışlıkla tablo diye okunmuş
     const gecen = Date.now() - (eski.okunma || 0);
     if (k.tarih && gunFarki(Date.now(), k.tarih.getTime()) <= 1) return gecen > YENIDEN_OKU_DK * 60000;
     const lab = LAB_BENZERI.test(`${k.tur} ${k.baslik}`) || /LAB/i.test(k.sablon || '');
@@ -464,7 +470,7 @@
     await ameliyatGuncelle(h, kartlar, log, hasta.oda || '—');
     const konsSinir = new Date(sinir); konsSinir.setDate(konsSinir.getDate() - (KONS_GUN - TARAMA_GUN));
     const ilacSinir = new Date(sinir); ilacSinir.setDate(ilacSinir.getDate() - (ILAC_GUN - TARAMA_GUN));
-    const ilacMi = k => ILAC_RAPORU.test(`${k.tur} ${k.baslik}`);
+    const ilacMi = k => ilacRaporuMu(k.tur, k.baslik);
     const gunSonIlac = new Map();   // aynı gün aynı başlıklı ilaç raporlarından yalnızca biri
     kartlar.filter(ilacMi).forEach(k => { const a = `${k.baslik}|${k.tarih ? gunAnahtar(k.tarih) : ''}`; if (!gunSonIlac.has(a) || String(k.raporNo) > String(gunSonIlac.get(a).raporNo)) gunSonIlac.set(a, k); });
     const aralikta = kartlar.filter(k => !(k.pacs && /PACS|GÖRÜNTÜ|GORUNTU/i.test(k.baslik)) && k.tarih && k.tarih >= (konsMu(k.tur, k.baslik) ? konsSinir : ilacMi(k) ? ilacSinir : sinir) && !ameliyatNotuMu(k.tur, k.baslik) && (!ilacMi(k) || [...gunSonIlac.values()].includes(k)));
@@ -654,7 +660,7 @@
     }).concat(oral);
   }
   const ANTIKOAGULAN = [
-    ['Enoksaparin', /enoksaparin|enoxaparin|clexane|kleksan|klexan|lovenox/],
+    ['Enoksaparin', /enoksaparin|enoxaparin|enoks\b|clexan|kleksan|klexan|lovenox|inhixa|[İi]nhixa/],
     ['DMAH', /(^|[^a-zçğöşü])(dmah|lmwh)([^a-zçğöşü]|$)|düşük molekül/],
     ['Tinzaparin', /tinzaparin|innohep/],
     ['Bemiparin', /bemiparin|hibor/],
@@ -669,7 +675,7 @@
     ['Varfarin', /varfarin|warfarin|coumadin/],
   ];
   const MEKANIK_DVT = [
-    ['Antiembolik çorap', /antiembolik|anti-embolik|tromboembolik çorap|kompresyon çorab|varis çorab|\bteds?\b/],
+    ['Antiembolik çorap', /antiembolik|anti-embolik|anti embolik|tromboembolik çorap|kompresyon çorab|varis çorab|elastik çorap|elastik bandaj|dvt çorab|\bteds?\b/],
     ['Pnömatik kompresyon', /pnömatik|pnomatik|(^|[^a-zçğöşü])ipc([^a-zçğöşü]|$)|aralıklı kompresyon|aralikli kompresyon/],
   ];
   // Satırda bu ifadeler varsa ilaç kesilmiş/verilmiyor sayılır
@@ -690,7 +696,34 @@
     ['Tikagrelor', /tikagrelor|ticagrelor|brilinta/],
     ['Prasugrel', /prasugrel|effient/],
   ];
-  const kucuk = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i');   // eşleştirme için: ı ile i aynı sayılır
+  const kucuk = trKucuk;   // eşleştirme için: ı ile i aynı sayılır
+  // Hemşire gözlem formundaki "DVT profilaksisi: Var / Yok", "[X] Evet [ ] Hayır" gibi alanlar.
+  // true = uygulanıyor, false = yok işaretlenmiş, null = alan yok/anlaşılamadı
+  const DVT_ALAN_RE = /(?:dvt|derin ven trombozu|tromboemboli|vte)\s*(?:profilaksi\S*|proflaksi\S*|önlem\S*|onlem\S*|koruma\S*)/;
+  const EVET_RE = /^(?:evet|var|mevcut|uygulandi|uygulaniyor|yapildi|yapiliyor|alıyor|aliyor|başlandi|baslandi|\+)(?![a-zçğöşü])/;
+  const HAYIR_RE = /^(?:hayir|yok|uygulanmadi|yapilmadi|almiyor|gerek yok|endike değil|endike degil|-)(?![a-zçğöşü])/;
+  function dvtAlani(k) {
+    const m = k.match(DVT_ALAN_RE);
+    if (!m) return null;
+    const geri = k.slice(m.index + m[0].length).replace(/^[\s:.\-–=]+/, '').slice(0, 40);
+    const isaret = /^(?:\[\s*[x✓✔■●]\s*\]|\(\s*[x✓✔■●]\s*\)|[☒☑✓✔■●x])\s*/;
+    const bos = /^(?:\[\s*\]|\(\s*\)|[☐□○])\s*/;
+    // Onay kutulu biçim: işaretli kutudan hemen sonraki kelime geçerli
+    if (/[☒☑☐□■●○✓✔\[\(]/.test(geri.slice(0, 3)) || /^x\s/.test(geri)) {
+      let t = geri;
+      for (let i = 0; i < 4 && t; i++) {
+        const im = t.match(isaret), bm = !im && t.match(bos);
+        const sonra = (im || bm) ? t.slice((im || bm)[0].length) : t;
+        const kelime = sonra.match(/^\S+/);
+        if (im && kelime) { if (EVET_RE.test(sonra)) return true; if (HAYIR_RE.test(sonra)) return false; }
+        t = sonra.slice(kelime ? kelime[0].length : 1).trim();
+      }
+      return null;
+    }
+    if (HAYIR_RE.test(geri)) return false;
+    if (EVET_RE.test(geri)) return true;
+    return null;
+  }
   function ilacRaporuCoz(r) {
     const satirlar = trDuzelt(r.metin || '').split('\n').map(l => l.trim()).filter(Boolean);
     const ab = new Map(), diyet = [], dvt = new Map(), ppi = new Map(), ap = new Map();
@@ -699,6 +732,8 @@
       const kes = l.length > 110 ? l.slice(0, 110) + '…' : l;
       for (const d of rejimleriBul(l)) if (!diyet.includes(d)) diyet.push(d);
       if (KESILDI_RE.test(k)) continue;   // kesilmiş / verilmeyen ilaç
+      const alan = dvtAlani(k);
+      if (alan === true && !dvt.has('DVT profilaksisi (formda işaretli)')) dvt.set('DVT profilaksisi (formda işaretli)', kes);
       for (const [ad, re] of ANTIBIYOTIK) if (re.test(k) && !ab.has(ad)) ab.set(ad, kes);
       for (const [ad, re] of ANTIKOAGULAN) if (re.test(k) && !dvt.has(ad)) dvt.set(ad, kes);
       for (const [ad, re] of MEKANIK_DVT) if (re.test(k) && !dvt.has(ad)) dvt.set(ad, kes);
@@ -731,9 +766,14 @@
     }).sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
     let diyet = [...new Set(sonRap.flatMap(x => x.diyet))].slice(0, 3), diyetGun = sonGun;
     if (!diyet.length) { const onceki = [...raporlar].reverse().find(x => x.diyet.length); if (onceki) { diyet = onceki.diyet.slice(0, 3); diyetGun = onceki.g; } }
-    const topla = alan => { const m = new Map(); sonRap.forEach(x => x[alan].forEach((satir, ad) => m.set(ad, satir))); return [...m.entries()].map(([ad, satir]) => ({ ad, satir })); };
+    const topla = alan => { const m = new Map(); sonRap.forEach(x => x[alan].forEach((satir, ad) => { if (!m.has(ad)) m.set(ad, { satir, kaynak: x.r.baslik }); })); return [...m.entries()].map(([ad, v]) => ({ ad, satir: v.satir, kaynak: v.kaynak })); };
+    let dvt = topla('dvt');
+    // Formda işaretli alan yalnızca başka kanıt yoksa gösterilir (ilaç adı daha bilgilendirici)
+    if (dvt.length > 1) dvt = dvt.filter(a => !/formda işaretli/.test(a.ad));
     const sonUrl = (sonRap.at(-1) || {}).r;
-    return { var: true, ab, diyet, diyetGun, sonGun, ilkGun, dvt: topla('dvt'), ppi: topla('ppi'), ap: topla('ap'), kaynak: sonUrl ? { url: sonUrl.url, baslik: sonUrl.baslik } : null };
+    const okunanlar = [...new Set(sonRap.map(x => x.r.baslik))];
+    const gozlemOkundu = sonRap.some(x => gozlemFormuMu(x.r.tur, x.r.baslik));
+    return { var: true, ab, diyet, diyetGun, sonGun, ilkGun, dvt, ppi: topla('ppi'), ap: topla('ap'), okunanlar, gozlemOkundu, kaynak: sonUrl ? { url: sonUrl.url, baslik: sonUrl.baslik } : null };
   }
   const abNorm = s => kucuk(s).replace(/[^a-zçğıöşü]/g, '');
   function abEtiket(a) { return a.ad; }
@@ -1335,7 +1375,7 @@
     if (p != null) out.push(k('Ameliyat sonrası', 'POD ' + p));
     if (id.var) {
       out.push(k('Antibiyotik', id.ab.length ? esc(id.ab.map(abEtiket).join(', ')) : 'raporda yok'));
-      out.push(k('DVT profilaksisi', id.dvt.length ? esc(id.dvt.map(a => a.ad).join(', ')) : 'raporda yok', !id.dvt.length));
+      out.push(k('DVT profilaksisi', id.dvt.length ? esc(id.dvt.map(a => a.ad).join(', ')) : (id.gozlemOkundu ? 'ilaç raporu ve gözlem formunda yok' : 'ilaç raporunda yok, gözlem formu bulunamadı'), !id.dvt.length));
       out.push(k('Diyet', id.diyet.length ? esc(id.diyet[0].slice(0, 40)) : '—'));
     }
     const m = mikro && mikro[0];
@@ -1366,7 +1406,7 @@
       ${(h.ameliyatlar || []).length ? `<div class="card" style="padding:9px 14px">${h.ameliyatlar.slice().reverse().map(a => `<div class="row" style="padding:3px 0"><b style="white-space:nowrap">${a.tarih ? a.tarih.split('-').reverse().join('.') : '?'}</b><span>${esc(a.ad || a.baslik)}</span>${a.tarih ? `<span class="mu">POD ${gunFarki(Date.now(), new Date(a.tarih).getTime())}</span>` : ''}${kaynakLink(a.url, a.baslik)}<details style="flex-basis:100%"><summary>Ameliyat notu</summary><div class="raw">${esc(a.metin || '')}</div></details></div>`).join('')}</div>` : ''}
       ${ozetKutucuklari(h, mikro)}
       ${liste.length ? `<div class="card" style="padding:10px 12px 6px">${alHTML(liste)}</div>` : ''}
-      ${(() => { const id = ilacDiyet(h); if (!id.var) return ''; const satir = (et, l, yokNot) => `<div style="margin-bottom:6px"><b>${et}:</b> ${l.length ? l.map(a => `<span class="al i" title="${esc(a.satir)}">${esc(a.ad)}</span>`).join('') : `<span class="${yokNot ? 'al w' : 'mu'}">yok</span>`}</div>`;
+      ${(() => { const id = ilacDiyet(h); if (!id.var) return ''; const satir = (et, l, yokNot) => `<div style="margin-bottom:6px"><b>${et}:</b> ${l.length ? l.map(a => `<span class="al i" title="${esc((a.kaynak ? a.kaynak + ': ' : '') + a.satir)}">${esc(a.ad)}</span>`).join('') + (yokNot ? ` <span class="mu">(${esc([...new Set(l.map(a => a.kaynak).filter(Boolean))].join(', '))})</span>` : '') : `<span class="${yokNot ? 'al w' : 'mu'}">yok</span>${yokNot ? ` <span class="mu">(bakılan: ${esc((id.okunanlar || []).join(', '))}${id.gozlemOkundu ? '' : ' · hemşire gözlem formu bulunamadı'})</span>` : ''}`}</div>`;
         return `<div class="card"><h2>İlaç ve diyet<span class="r">ilaç raporu ${gunEtiket(id.sonGun)} · ${id.kaynak ? kaynakLink(id.kaynak.url, id.kaynak.baslik) : ''}</span></h2><div style="padding:10px 14px">
         ${satir('Antikoagülan / DVT profilaksisi', id.dvt, true)}${satir('Mide koruyucu', id.ppi)}${satir('Antiplatelet', id.ap)}
         <div style="margin-bottom:6px"><b>Antibiyotik:</b> ${id.ab.length ? id.ab.map(a => `<span class="al i" title="${esc(a.satir)}">${esc(a.ad)}</span>`).join('') : '<span class="mu">raporda antibiyotik bulunamadı</span>'}</div>
@@ -1488,7 +1528,7 @@
       if (ameliyatNotuMu(k.tur, k.baslik)) durum = (x.ameliyatlar || []).some(a => a.no === k.raporNo) ? 'ameliyat notu, okundu' : 'ameliyat notu';
       else if (!turAcikMi(k.tur, k.baslik)) durum = 'kapalı tür (Ayarlar)';
       else if (!k.tarih) durum = 'kart tarihi okunamadı';
-      else if (k.tarih < sinir && !konsMu(k.tur, k.baslik) && !ILAC_RAPORU.test(`${k.tur} ${k.baslik}`)) durum = `${TARAMA_GUN} günden eski, okunmaz`;
+      else if (k.tarih < sinir && !konsMu(k.tur, k.baslik) && !ilacRaporuMu(k.tur, k.baslik)) durum = `${TARAMA_GUN} günden eski, okunmaz`;
       else if (!r) durum = '<b style="color:var(--kr)">henüz okunmadı</b>';
       else if (r.testler) {
         // Bu rapordan okunan anahtar değerler (Hb, WBC, PLT, CRP, Kre, K)
@@ -1497,7 +1537,7 @@
         const anahtar = ['Hb', 'WBC', 'PLT', 'CRP', 'Kre', 'K'].map(kk => { const d = ANAHTAR.find(a => a.k === kk); const t = r.testler.find(t => d.re.test(t.ad) && !(d.haric || []).includes(testGrubu(t, r))); return t ? `${kk} ${fmt(t.v)}` : null; }).filter(Boolean);
         durum = `okundu · ${r.testler.length} test · <span class="q">grup: ${esc(grup)}</span>${anahtar.length ? `<br><b>${esc(anahtar.join(' · '))}</b>` : ''}${onizleme(r.testler.map(t => `${t.ad} | ${t.v ?? t.ham} ${t.bayrak} | ${t.birim} | ${t.ref}`).join('\n'))}`;
       }
-      else if (raporSinifi(r) === 'ilac') { const c = ilacRaporuCoz(r); durum = `okundu · ilaç/diyet · <span class="q">${c.ab.size} antibiyotik, DVT ${c.dvt.size ? 'var' : 'yok'}, PPI ${c.ppi.size ? 'var' : 'yok'}${c.diyet.length ? ', ' + esc(c.diyet.join(' / ')) : ', rejim yok'}</span>${onizleme(r.metin)}`; }
+      else if (raporSinifi(r) === 'ilac') { const c = ilacRaporuCoz(r); durum = `okundu · ${gozlemFormuMu(r.tur, r.baslik) ? 'gözlem formu' : 'ilaç/diyet'} · <span class="q">${c.ab.size} antibiyotik, DVT ${c.dvt.size ? 'var' : 'yok'}, PPI ${c.ppi.size ? 'var' : 'yok'}${c.diyet.length ? ', ' + esc(c.diyet.join(' / ')) : ', rejim yok'}</span>${onizleme(r.metin)}`; }
       else if (['mikro', 'rad', 'kons'].includes(raporSinifi(r)) || METIN_RAPORU.test(`${k.tur} ${k.baslik}`)) durum = `okundu · metin · <span class="q">sınıf: ${esc(raporSinifi(r))}</span>${onizleme(r.metin)}`;
       else durum = `<b style="color:var(--wa)">okundu ama tablo yok</b>${onizleme(r.metin)}`;
       return `<tr><td>${k.tarih ? k.tarih.toLocaleDateString('tr-TR') : '?'}</td><td>${esc(k.baslik)}</td><td class="q">${esc(k.tur)}</td><td class="q">${esc(k.raporNo || '')}</td>
@@ -1594,7 +1634,7 @@
         <p class="mu" style="margin:6px 0 0"><b>Çalışması için:</b> hasta listesi sekmesi açık kalmalı, Mac uykuya geçmemeli, Chrome'da bildirim izni açık olmalı.</p></div></div>
       <div class="card"><h2>Son güncelleme kaydı</h2><div style="padding:10px 14px"><div class="log">${esc(S.log.join('\n') || 'Kayıt yok.')}</div><p class="mu">Kayıtta hasta adı yer almaz.</p></div></div>
       <div class="card"><h2>Veriler</h2><div style="padding:10px 14px" class="row"><button class="btn" id="ht-tumu">Tüm verileri ve takip listesini sil</button><span class="mu" id="ht-msg">${SAKLAMA_GUN} gün güncellenmeyen ya da taburcu olalı ${SAKLAMA_GUN} gün geçen hastanın verisi kendiliğinden silinir.</span></div></div>
-      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.5.0')}</p>`;
+      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.5.1')}</p>`;
     v.querySelectorAll('input[data-tur]').forEach(c => c.onchange = () => { const a = turAyarlari(); a[c.dataset.tur] = { ...(a[c.dataset.tur] || {}), acik: c.checked }; gmSet(K.tur, a); });
     v.querySelector('#ht-oto').onchange = e => { gmSet(K.oto, +e.target.value); otoKur(); cizDurum(); };
     v.querySelector('#ht-bdz').onchange = e => gmSet(K.bildirimDuzey, e.target.value);
