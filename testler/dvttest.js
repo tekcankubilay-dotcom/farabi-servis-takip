@@ -46,6 +46,15 @@ ok('16 "Elastik bandaj uygulandı" → mekanik', tekDvt('Bacaklara elastik banda
 { const h = hasta(rap('İlaç Raporu', 'Pantoprazol'), rap('Hemşire Gözlem Formu', 'Clexane 0,4', 4));
   ok('21 4 gün önceki gözlem formu bugünkü değerlendirmeye karışmaz', !dvtAd(h).includes('Enoksaparin'), dvtAd(h)); }
 
+ok('22 PDF parçalı kelime "Clexa ne 0,4" → Enoksaparin', tekDvt('Clexa ne 0,4 ml SC').includes('Enoksaparin'), tekDvt('Clexa ne 0,4 ml SC'));
+ok('23 Harf harf "E N O K S A P A R İ N" → Enoksaparin', tekDvt('E N O K S A P A R İ N 40 mg').includes('Enoksaparin'), tekDvt('E N O K S A P A R İ N 40 mg'));
+ok('24 Etiket bir satırda, cevap alt satırda ("DVT Profilaksisi:" / "Var")', tekDvt('DVT Profilaksisi:\nVar').length === 1, tekDvt('DVT Profilaksisi:\nVar'));
+ok('25 Etiket bir satırda, alt satır "Yok" → yok', tekDvt('DVT Profilaksisi:\nYok').length === 0);
+{ const h = hasta(rap('İlaç Raporu', 'Pantoprazol'), rap('Hemşire Gözlem Formu', 'Clexane 0,4 SC 08:00'), { ...rap('Hemşire Gözlem Formu', 'Ateş 36.5 Nabız 80'), okunma: Date.now() + 1000 });
+  ok('26 Aynı gün sonraki vardiya formunda ilaç yazmasa da sabah formundaki Clexane kaybolmaz', dvtAd(h).includes('Enoksaparin'), dvtAd(h)); }
+ok('27 "Günlük Bakım Formu" ve "Tedavi Uygulama Formu" okunur', L.raporSinifi(rap('Günlük Bakım Formu', 'x')) === 'ilac' && L.raporSinifi(rap('TEDAVİ UYGULAMA FORMU', 'x')) === 'ilac');
+ok('28 "Hiperbilirubinemi" vb. kelime içinde "hibor" sanılmaz', tekDvt('Hiperbilirubinemi takibi').length === 0, tekDvt('Hiperbilirubinemi takibi'));
+
 const gec = res.filter(r => r.ok).length;
 res.forEach(r => console.log((r.ok ? 'GEÇTİ ' : 'KALDI ') + r.ad + (r.ok ? '' : '  → ' + JSON.stringify(r.det))));
 console.log(`\n${gec}/${res.length}`);
