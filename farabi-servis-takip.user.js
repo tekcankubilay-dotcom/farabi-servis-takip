@@ -1010,6 +1010,7 @@
 #ht-app .lr{padding:10px 4px;border-top:1px solid var(--l2);cursor:pointer;display:flex;flex-direction:column;gap:6px}
 #ht-app .lr:hover{background:var(--hov)} #ht-app .lr .h{display:flex;gap:8px;align-items:center} #ht-app .lr .al{white-space:normal}
 #ht-app .lr .labs{grid-template-columns:repeat(6,minmax(0,1fr))}
+#ht-app .kr-sat{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:14px} #ht-app .kr-sat .q{margin-left:auto;font-size:12.5px;white-space:nowrap} #ht-app .ozet-s{font-size:13px;line-height:1.45}
 @media (max-width:1100px){#ht-app .ofis{grid-template-columns:minmax(0,1fr)} #ht-app .lr .labs{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;
   document.head.appendChild(style);
@@ -1193,7 +1194,7 @@
   }
 
   /* ---------- ajan ofisi ---------- */
-  // Her oda bir ajan. Şimdilik yalnızca Laboratuvar odası gerçek veriye bağlı; diğerleri sırayla bağlanacak.
+  // Her oda bir ajan. Laboratuvar, Mikrobiyoloji ve Radyoloji odaları gerçek veriye bağlı; diğerleri sırayla bağlanacak.
   const LAB_UYARI = /^(Kritik|Artış|Düşüş|Böbrek|Laktat)$/;
   function labAjani(hs) {
     const satir = hs.map(h => {
@@ -1250,29 +1251,66 @@
     const vb = [Math.min(...xs) - 18, Math.min(...ys) - 18, Math.max(...xs) - Math.min(...xs) + 36, Math.max(...ys) - Math.min(...ys) + 36].map(v => v.toFixed(0)).join(' ');
     return `<svg viewBox="${vb}" role="group" aria-label="Ajan ofisi">${sira.map(oda).join('')}${sira.map(etiket).join('')}</svg>`;
   }
+  // Mikrobiyoloji: son okunan kültürler; üreme ve direnç öne
+  const MIKRO_AD = { pos: 'Üreme var', neg: 'Üreme yok', bekliyor: 'Çalışılıyor', bilinmiyor: 'Durum okunamadı' };
+  const MIKRO_SIRA = { pos: 3, bekliyor: 2, bilinmiyor: 1, neg: 0 };
+  const raporZamani = r => r.zaman || r.tarih || r.okunma || 0;
+  const kisaTarih = t => t ? new Date(t).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' }) : '';
+  function hastaRaporlari(h, sinif) {
+    return Object.values(h.raporlar || {}).filter(r => turAcikMi(r.tur, r.baslik) && raporSinifi(r) === sinif).sort((a, b) => raporZamani(b) - raporZamani(a));
+  }
+  function mikroAjani(hs) {
+    const satir = hs.map(h => {
+      const kulturler = hastaRaporlari(h, 'mikro').map(r => ({ r, m: mikroCoz(r.metin || '') }));
+      const direnc = uyarilar(h).liste.filter(a => a.et === 'Direnç');
+      const en = Math.max(-1, ...kulturler.map(k => MIKRO_SIRA[k.m.durum]));
+      return { h, kulturler, direnc, sira: direnc.length * 10 + en };
+    }).filter(x => x.kulturler.length);
+    const pos = satir.filter(x => x.kulturler.some(k => k.m.durum === 'pos')).length;
+    const bek = satir.filter(x => x.kulturler.some(k => k.m.durum === 'bekliyor')).length;
+    const dir = satir.filter(x => x.direnc.length).length;
+    const durum = !hs.length ? 'Takipte hasta yok' : !satir.length ? 'Okunmuş kültür yok' : dir ? `${dir} hastada direnç uyarısı` : pos ? `${pos} hastada üreme` : bek ? `${bek} hastada sonuç bekleniyor` : 'Üreme yok';
+    return { satir: satir.sort((a, b) => b.sira - a.sira), durum, duzey: dir ? 'k' : pos ? 'w' : '' };
+  }
+  // Radyoloji: BT, MR, USG ve diğer görüntüleme raporları; son 24 saattekiler yeni
+  function radAjani(hs) {
+    const yeniMi = r => r.tarih && gunFarki(Date.now(), r.tarih) <= 1;
+    const satir = hs.map(h => { const rap = hastaRaporlari(h, 'rad'); return { h, rap, yeni: rap.filter(yeniMi).length, son: rap.length ? raporZamani(rap[0]) : 0 }; }).filter(x => x.rap.length);
+    const yeni = satir.reduce((t, x) => t + x.yeni, 0);
+    const durum = !hs.length ? 'Takipte hasta yok' : !satir.length ? 'Okunmuş rapor yok' : yeni ? `${yeni} yeni rapor` : 'Yeni rapor yok';
+    return { satir: satir.sort((a, b) => b.yeni - a.yeni || b.son - a.son), durum, duzey: yeni ? 'w' : '', yeniMi };
+  }
   function cizOfis(v) {
     const hs = hastalar().filter(h => !h.taburcu);
-    const lab = labAjani(hs);
+    const lab = labAjani(hs), mik = mikroAjani(hs), rad = radAjani(hs);
     const dikkat = hs.filter(h => { const c = sayac(uyarilar(h).liste); return c.k || c.w; }).length;
-    const durumlar = { lab, sef: { durum: hs.length ? `${hs.length} hasta · ${dikkat} dikkat` : 'Takipte hasta yok', duzey: '' } };
+    const durumlar = { lab, mik, rad, sef: { durum: hs.length ? `${hs.length} hasta · ${dikkat} dikkat` : 'Takipte hasta yok', duzey: '' } };
     const a = OFIS_ODALARI.find(o => o.id === S.ofisOda) || OFIS_ODALARI[1];
     const son = gmGet(K.sonGun, 0);
+    const zaman = son ? 'son okuma ' + new Date(son).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'henüz okuma yok';
+    const bas = (x, sekme) => `<div class="lr" data-id="${esc(x.h.id)}" data-p="${sekme}"><div class="h"><span class="oda">${esc(x.h.oda || '—')}</span><b>${esc(x.h.ad)}</b></div>`;
+    const bos = ne => `<div class="empty">${hs.length ? `Takipteki hastalarda henüz ${ne} okunmadı. Hasta listesi sayfasında <b>Güncelle</b> düğmesine basın.` : 'Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden hasta seçin.'}</div>`;
+    const liste = (aj, satir, ne) => `<p class="mu">${esc(aj.durum)} · ${zaman}</p>` + (aj.satir.length ? aj.satir.map(satir).join('') : bos(ne)) + '<p class="mu">Hastaya dokununca ayrıntısı açılır.</p>';
     let pano;
     if (a.id === 'lab') {
       const degerler = x => OZET_SUTUN.filter(k => x.seri[k].length).slice(0, 6).map(k => {
         const o = x.seri[k].at(-1), eski = gunFarki(Date.now(), o.t) > 1;
         return `<div><span class="k">${k}</span>${eski ? '<span class="q">' + fmt(o.v) + '</span>' : deger(o, ANAHTAR.find(d => d.k === k)) + ok(x.seri[k])}</div>`;
       }).join('');
-      const satir = x => `<div class="lr" data-id="${esc(x.h.id)}"><div class="h"><span class="oda">${esc(x.h.oda || '—')}</span><b>${esc(x.h.ad)}</b></div>` +
-        (x.lab.length ? `<div>${alHTML(x.lab)}</div>` : '') + `<div class="labs">${degerler(x)}</div></div>`;
-      const bos = hs.length ? 'Takipteki hastalarda henüz laboratuvar sonucu okunmadı. Hasta listesi sayfasında <b>Güncelle</b> düğmesine basın.' : 'Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden hasta seçin.';
-      const zaman = son ? 'son okuma ' + new Date(son).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'henüz okuma yok';
-      pano = `<p class="mu">${esc(lab.durum)} · ${zaman}</p>` + (lab.satir.length ? lab.satir.map(satir).join('') : `<div class="empty">${bos}</div>`) +
-        '<p class="mu">Gri değerler 2 günden eski. Hastaya dokununca ayrıntısı açılır.</p>';
+      pano = liste(lab, x => bas(x, 'lab') + (x.lab.length ? `<div>${alHTML(x.lab)}</div>` : '') + `<div class="labs">${degerler(x)}</div></div>`, 'laboratuvar sonucu') +
+        '<p class="mu">Gri değerler 2 günden eski.</p>';
+    } else if (a.id === 'mik') {
+      pano = liste(mik, x => bas(x, 'mikro') + (x.direnc.length ? `<div>${alHTML(x.direnc)}</div>` : '') +
+        x.kulturler.slice(0, 3).map(({ r, m }) => `<div class="kr-sat"><span class="pill ${m.durum}">${MIKRO_AD[m.durum]}</span><span>${esc(r.baslik)}${m.etken ? ` · <b>${esc(m.etken)}</b>` : ''}</span><span class="q">${kisaTarih(raporZamani(r))}</span></div>`).join('') + '</div>', 'kültür raporu');
+    } else if (a.id === 'rad') {
+      pano = liste(rad, x => bas(x, 'rad') + x.rap.slice(0, 2).map(r => {
+        const s = radSonuc(r.metin || '').sonuc;
+        return `<div class="kr-sat"><span>${rad.yeniMi(r) ? '<span class="bdg i">yeni</span> ' : ''}<b>${esc(r.baslik)}</b></span><span class="q">${kisaTarih(r.tarih)}</span></div>${s ? `<div class="mu ozet-s">${esc(s.length > 160 ? s.slice(0, 160) + '…' : s)}</div>` : ''}`;
+      }).join('') + '</div>', 'radyoloji raporu');
     } else if (a.id === 'sef') {
       pano = `<p class="mu">${esc(durumlar.sef.durum)}</p><button class="btn p" id="ht-ofis-ozet">Sabah özetini aç</button>`;
     } else {
-      pano = `<div class="empty">${esc(a.ad)} henüz Farabi verilerine bağlanmadı. Şimdilik Laboratuvar odası çalışıyor; bu oda sonraki adımlarda bağlanacak.</div>`;
+      pano = `<div class="empty">${esc(a.ad)} henüz Farabi verilerine bağlanmadı. Bu oda sonraki adımlarda bağlanacak.</div>`;
     }
     v.innerHTML = '<h1>Ajan ofisi</h1><p class="sub">Her odada bir ajan. Odaya dokunun, panosu açılsın. Veriler yalnızca bu tarayıcıda durur.</p>' +
       `<div class="ofis"><div class="sahne">${ofisSahnesi(durumlar, a.id)}</div>` +
@@ -1284,7 +1322,7 @@
     sahne.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sec(e); } };
     v.querySelector('.pano').onclick = e => {
       if (e.target.closest('#ht-ofis-ozet')) { S.gorunum = 'ozet'; ciz(); return; }
-      const r = e.target.closest('.lr'); if (r) { S.gorunum = 'hasta'; S.secili = r.dataset.id; ciz(); v.scrollTop = 0; }
+      const r = e.target.closest('.lr'); if (r) { S.gorunum = 'hasta'; S.secili = r.dataset.id; S.psekme = r.dataset.p || 'lab'; ciz(); v.scrollTop = 0; }
     };
   }
 
