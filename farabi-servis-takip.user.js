@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.4.1
+// @version      1.5.0
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
@@ -993,6 +993,24 @@
   #ht-app .ptabs button,#ht-app .tabs button{flex:none}
   #ht-app .tema .masa{display:none}
 }
+/* ===== ajan ofisi ===== */
+#ht-app .ofis{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px;align-items:start}
+#ht-app .sahne{background:var(--l2);border-radius:14px;overflow-x:auto}
+#ht-app .sahne svg{display:block;width:100%;min-width:600px;height:auto}
+#ht-app .sahne .oda{cursor:pointer;outline:none}
+#ht-app .sahne .oda.on .zemin{stroke:#e8513a;stroke-width:3.5}
+#ht-app .sahne .oda:focus-visible .zemin{stroke:var(--ac);stroke-width:4}
+#ht-app .sahne .halka{display:none;fill:none;stroke:#fff;stroke-width:3} #ht-app .sahne .oda.on .halka{display:inline}
+#ht-app .sahne text{font:600 15px system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke:#fffdf8;stroke-width:4px;fill:#17181a}
+#ht-app .sahne text.st{font-weight:500;font-size:13px;fill:#4a4844} #ht-app .sahne text.st.k{fill:#b42318;font-weight:700} #ht-app .sahne text.st.w{fill:#a15c00;font-weight:700}
+@media (prefers-reduced-motion:no-preference){#ht-app .sahne .kafa{animation:ht-bob 1.6s ease-in-out infinite} #ht-app .sahne .uyur .kafa{animation:none}}
+@keyframes ht-bob{50%{transform:translateY(-2px)}}
+#ht-app .pano .av{width:26px;height:26px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:13px}
+#ht-app .pano .ic{padding:4px 14px 10px}
+#ht-app .lr{padding:10px 4px;border-top:1px solid var(--l2);cursor:pointer;display:flex;flex-direction:column;gap:6px}
+#ht-app .lr:hover{background:var(--hov)} #ht-app .lr .h{display:flex;gap:8px;align-items:center} #ht-app .lr .al{white-space:normal}
+#ht-app .lr .labs{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:1100px){#ht-app .ofis{grid-template-columns:minmax(0,1fr)} #ht-app .lr .labs{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;
   document.head.appendChild(style);
 
@@ -1044,7 +1062,7 @@
     fab.innerHTML = 'Takip' + (k ? `<b>${k}</b>` : '') + (sorunVar ? '<b style="background:#a15c00" title="Son güncellemede okunamayan veriler var">!</b>' : '');
   }
 
-  const S = { gorunum: 'ozet', secili: null, psekme: 'lab', tumParam: false, ara: '', calisiyor: false, log: [], ilerleme: '', oran: 0, oncelik: true };
+  const S = { ofisOda: 'lab', gorunum: 'ozet', secili: null, psekme: 'lab', tumParam: false, ara: '', calisiyor: false, log: [], ilerleme: '', oran: 0, oncelik: true };
   let app = null;
   fab.onclick = () => app ? kapat() : ac();
   const aktifSira = () => { const q = S.ara.toLocaleLowerCase('tr'); return hastalar().filter(h => !h.taburcu && (!q || `${h.ad} ${h.oda} ${h.id}`.toLocaleLowerCase('tr').includes(q))); };
@@ -1073,7 +1091,7 @@
     app.style.zoom = gmGet(K.boyut, 1);
     app.innerHTML = `<div class="top"><span class="brand">Servis Takip</span>
       <button class="btn mob" id="ht-menu">☰ Hastalar</button>
-      <div class="tabs"><button data-g="ozet">Sabah özeti</button><button data-g="sec">Hasta seçimi</button><button data-g="ayar">Ayarlar</button></div>
+      <div class="tabs"><button data-g="ozet">Sabah özeti</button><button data-g="ofis">Ajan ofisi</button><button data-g="sec">Hasta seçimi</button><button data-g="ayar">Ayarlar</button></div>
       <div class="durum" id="ht-durum"></div>
       <button class="tema" id="ht-tema" title="Gündüz / gece nöbeti teması">${temaEtiket(gmGet(K.tema, 'gun') === 'gece')}</button><button class="btn masa" id="ht-excel">Excel'e aktar</button><button class="btn p" id="ht-gunc">Güncelle</button><button class="btn" id="ht-kapat">Kapat</button></div>
       <div class="prog"><i id="ht-prog"></i></div>
@@ -1094,7 +1112,7 @@
     app.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.g === S.gorunum));
     cizDurum(); cizListe();
     const v = app.querySelector('#ht-view');
-    ({ ozet: cizOzet, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi })[S.gorunum](v);
+    ({ ozet: cizOzet, ofis: cizOfis, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi })[S.gorunum](v);
     const bant = sorunBandi();
     if (bant) { v.insertAdjacentHTML('afterbegin', bant); v.querySelector('#ht-sorun-kapat').onclick = () => { S.sorunGizle = gmGet(K.sorun).t; ciz(); }; }
   }
@@ -1172,6 +1190,102 @@
     }
     v.querySelector('#ht-sirala').onchange = e => { S.oncelik = e.target.checked; ciz(); };
     const tb = v.querySelector('#ht-tablo'); if (tb) tb.onchange = e => { gmSet(K.ozetTablo, e.target.checked); ciz(); };
+  }
+
+  /* ---------- ajan ofisi ---------- */
+  // Her oda bir ajan. Şimdilik yalnızca Laboratuvar odası gerçek veriye bağlı; diğerleri sırayla bağlanacak.
+  const LAB_UYARI = /^(Kritik|Artış|Düşüş|Böbrek|Laktat)$/;
+  function labAjani(hs) {
+    const satir = hs.map(h => {
+      const u = uyarilar(h), lab = u.liste.filter(a => LAB_UYARI.test(a.et)), c = sayac(lab);
+      return { h, lab, seri: u.seri, sira: c.k * 100 + c.w * 10, veri: OZET_SUTUN.some(k => u.seri[k].length) };
+    });
+    const uyarili = satir.filter(x => x.lab.length);
+    const kritik = uyarili.filter(x => x.lab.some(a => a.lvl === 'k')).length;
+    const durum = !hs.length ? 'Takipte hasta yok' : kritik ? `${kritik} hastada kritik değer` : uyarili.length ? `${uyarili.length} hastada dikkat` : 'Sonuçlar sakin';
+    return { satir: satir.filter(x => x.veri || x.lab.length).sort((a, b) => b.sira - a.sira), durum, duzey: kritik ? 'k' : uyarili.length ? 'w' : '' };
+  }
+  const OFIS_ODALARI = [
+    { id: 'sef', ad: 'Servis Şefi', oda: 'Sabah özeti', renk: '#2f6fb5', zemin: '#cfe0ef', x: 0, y: 0 },
+    { id: 'lab', ad: 'Lab Okuyucu', oda: 'Laboratuvar', renk: '#2a9d8f', zemin: '#cdebe5', x: 10, y: 0 },
+    { id: 'mik', ad: 'Kültür Takipçisi', oda: 'Mikrobiyoloji', renk: '#7b4fa3', zemin: '#e4d9ef', x: 20, y: 0 },
+    { id: 'rad', ad: 'Görüntü Okuyucu', oda: 'Radyoloji', renk: '#3d4a5c', zemin: '#dde1e6', x: 0, y: 8 },
+    { id: 'nob', ad: 'Nöbet Planlayıcı', oda: 'Nöbet odası', renk: '#c2843a', zemin: '#f1e2cb', x: 10, y: 8 },
+    { id: 'muh', ad: 'Muhasebeci', oda: 'Finans', renk: '#e8513a', zemin: '#f7d9d1', x: 20, y: 8 }
+  ];
+  function ofisSahnesi(durumlar, secili) {
+    const U = 22, C = Math.cos(Math.PI / 6);
+    const P = (x, y, z) => [(x - y) * C * U, (x + y) * 0.5 * U - z * U];
+    const pts = a => a.map(p => P(...p).map(v => v.toFixed(1)).join(',')).join(' ');
+    const ton = (hex, f) => { const n = parseInt(hex.slice(1), 16); return '#' + [n >> 16, n >> 8 & 255, n & 255].map(v => Math.max(0, Math.min(255, Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f))).toString(16).padStart(2, '0')).join(''); };
+    const poly = (p, f, cls) => `<polygon${cls ? ` class="${cls}"` : ''} points="${pts(p)}" style="fill:${f}"/>`;
+    const kutu = (x, y, z, w, d, hh, c) =>
+      poly([[x, y, z + hh], [x + w, y, z + hh], [x + w, y + d, z + hh], [x, y + d, z + hh]], ton(c, .18)) +
+      poly([[x, y + d, z], [x + w, y + d, z], [x + w, y + d, z + hh], [x, y + d, z + hh]], ton(c, -.12)) +
+      poly([[x + w, y, z], [x + w, y + d, z], [x + w, y + d, z + hh], [x + w, y, z + hh]], ton(c, -.28));
+    const kisi = (x, y, c, bagli) => {
+      const [cx, cy] = P(x, y, 0);
+      return `<g${bagli ? '' : ' class="uyur"'}><ellipse cx="${cx}" cy="${cy}" rx="${.5 * U}" ry="${.25 * U}" style="fill:rgba(0,0,0,.18)"/>` +
+        `<rect x="${cx - .3 * U}" y="${cy - 1.15 * U}" width="${.6 * U}" height="${.98 * U}" rx="${.26 * U}" style="fill:${c}"/>` +
+        `<g class="kafa"><circle cx="${cx}" cy="${cy - 1.48 * U}" r="${.3 * U}" style="fill:#e7b98f"/>` +
+        `<path d="M${cx - .3 * U} ${cy - 1.5 * U}a${.3 * U} ${.3 * U} 0 0 1 ${.6 * U} 0z" style="fill:${ton(c, -.35)}"/></g></g>`;
+    };
+    const oda = a => {
+      const { x, y } = a, bagli = !!durumlar[a.id];
+      let g = poly([[x, y, 0], [x + 10, y, 0], [x + 10, y + 8, 0], [x, y + 8, 0]], '#d7a56f', 'zemin');
+      g += poly([[x + 1.2, y + 1.2, .01], [x + 8.8, y + 1.2, .01], [x + 8.8, y + 6.8, .01], [x + 1.2, y + 6.8, .01]], bagli ? a.zemin : '#e4e1da');
+      g += kutu(x, y, 0, 10, .25, 1.6, '#f4f1ea') + kutu(x, y + .25, 0, .25, 7.75, 1.6, '#f4f1ea');
+      g += kutu(x + 9.4, y + .6, 0, .35, 2.4, 2.6, '#8c6a4f') + kutu(x + 3.4, y + 2.4, 0, 3.4, 1.6, .9, '#a8744b') + kutu(x + 4.3, y + 2.6, .9, 1.5, .15, .9, '#2c2f35');
+      const [hx, hy] = P(x + 5, y + 5.2, 0);
+      g += `<ellipse class="halka" cx="${hx}" cy="${hy}" rx="${1.1 * U}" ry="${.55 * U}"/>` + kisi(x + 5, y + 5.2, bagli ? a.renk : '#9a978f', bagli) + kutu(x + 4.5, y + 5.8, 0, 1, .7, .45, '#3b3f46');
+      return `<g class="oda${a.id === secili ? ' on' : ''}" data-oda="${a.id}" tabindex="0" role="button" aria-label="${esc(a.oda + ': ' + a.ad)}">${g}</g>`;
+    };
+    const etiket = a => {
+      const [lx, ly] = P(a.x + 7.6, a.y + 6.4, 0), d = durumlar[a.id];
+      return `<g class="oda et${a.id === secili ? ' on' : ''}" data-oda="${a.id}"><text x="${lx.toFixed(1)}" y="${(ly - 8).toFixed(1)}">${esc(a.ad)}</text>` +
+        `<text class="st ${d ? d.duzey : ''}" x="${lx.toFixed(1)}" y="${(ly + 9).toFixed(1)}">${esc(d ? d.durum : 'Henüz bağlı değil')}</text></g>`;
+    };
+    const sira = [...OFIS_ODALARI].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+    const kose = [[0, 0, 0], [30, 0, 0], [0, 16, 0], [30, 16, 0], [0, 0, 3]].map(p => P(...p)), xs = kose.map(k => k[0]), ys = kose.map(k => k[1]);
+    const vb = [Math.min(...xs) - 18, Math.min(...ys) - 18, Math.max(...xs) - Math.min(...xs) + 36, Math.max(...ys) - Math.min(...ys) + 36].map(v => v.toFixed(0)).join(' ');
+    return `<svg viewBox="${vb}" role="group" aria-label="Ajan ofisi">${sira.map(oda).join('')}${sira.map(etiket).join('')}</svg>`;
+  }
+  function cizOfis(v) {
+    const hs = hastalar().filter(h => !h.taburcu);
+    const lab = labAjani(hs);
+    const dikkat = hs.filter(h => { const c = sayac(uyarilar(h).liste); return c.k || c.w; }).length;
+    const durumlar = { lab, sef: { durum: hs.length ? `${hs.length} hasta · ${dikkat} dikkat` : 'Takipte hasta yok', duzey: '' } };
+    const a = OFIS_ODALARI.find(o => o.id === S.ofisOda) || OFIS_ODALARI[1];
+    const son = gmGet(K.sonGun, 0);
+    let pano;
+    if (a.id === 'lab') {
+      const degerler = x => OZET_SUTUN.filter(k => x.seri[k].length).slice(0, 6).map(k => {
+        const o = x.seri[k].at(-1), eski = gunFarki(Date.now(), o.t) > 1;
+        return `<div><span class="k">${k}</span>${eski ? '<span class="q">' + fmt(o.v) + '</span>' : deger(o, ANAHTAR.find(d => d.k === k)) + ok(x.seri[k])}</div>`;
+      }).join('');
+      const satir = x => `<div class="lr" data-id="${esc(x.h.id)}"><div class="h"><span class="oda">${esc(x.h.oda || '—')}</span><b>${esc(x.h.ad)}</b></div>` +
+        (x.lab.length ? `<div>${alHTML(x.lab)}</div>` : '') + `<div class="labs">${degerler(x)}</div></div>`;
+      const bos = hs.length ? 'Takipteki hastalarda henüz laboratuvar sonucu okunmadı. Hasta listesi sayfasında <b>Güncelle</b> düğmesine basın.' : 'Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden hasta seçin.';
+      const zaman = son ? 'son okuma ' + new Date(son).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'henüz okuma yok';
+      pano = `<p class="mu">${esc(lab.durum)} · ${zaman}</p>` + (lab.satir.length ? lab.satir.map(satir).join('') : `<div class="empty">${bos}</div>`) +
+        '<p class="mu">Gri değerler 2 günden eski. Hastaya dokununca ayrıntısı açılır.</p>';
+    } else if (a.id === 'sef') {
+      pano = `<p class="mu">${esc(durumlar.sef.durum)}</p><button class="btn p" id="ht-ofis-ozet">Sabah özetini aç</button>`;
+    } else {
+      pano = `<div class="empty">${esc(a.ad)} henüz Farabi verilerine bağlanmadı. Şimdilik Laboratuvar odası çalışıyor; bu oda sonraki adımlarda bağlanacak.</div>`;
+    }
+    v.innerHTML = '<h1>Ajan ofisi</h1><p class="sub">Her odada bir ajan. Odaya dokunun, panosu açılsın. Veriler yalnızca bu tarayıcıda durur.</p>' +
+      `<div class="ofis"><div class="sahne">${ofisSahnesi(durumlar, a.id)}</div>` +
+      `<div class="card pano"><h2><span class="av" style="background:${a.renk}">${esc(a.ad[0])}</span>${esc(a.ad)}<span class="r">${esc(a.oda)}</span></h2><div class="ic">${pano}</div></div></div>`;
+    const sec = e => { const g = e.target.closest('[data-oda]'); if (g) { S.ofisOda = g.dataset.oda; ciz(); } };
+    const sahne = v.querySelector('.sahne');
+    sahne.onclick = sec;
+    if (sahne.scrollWidth > sahne.clientWidth) sahne.scrollLeft = (sahne.scrollWidth - sahne.clientWidth) / 2;
+    sahne.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sec(e); } };
+    v.querySelector('.pano').onclick = e => {
+      if (e.target.closest('#ht-ofis-ozet')) { S.gorunum = 'ozet'; ciz(); return; }
+      const r = e.target.closest('.lr'); if (r) { S.gorunum = 'hasta'; S.secili = r.dataset.id; ciz(); v.scrollTop = 0; }
+    };
   }
 
   /* ---------- hasta detayı ---------- */
@@ -1442,7 +1556,7 @@
         <p class="mu" style="margin:6px 0 0"><b>Çalışması için:</b> hasta listesi sekmesi açık kalmalı, Mac uykuya geçmemeli, Chrome'da bildirim izni açık olmalı.</p></div></div>
       <div class="card"><h2>Son güncelleme kaydı</h2><div style="padding:10px 14px"><div class="log">${esc(S.log.join('\n') || 'Kayıt yok.')}</div><p class="mu">Kayıtta hasta adı yer almaz.</p></div></div>
       <div class="card"><h2>Veriler</h2><div style="padding:10px 14px" class="row"><button class="btn" id="ht-tumu">Tüm verileri ve takip listesini sil</button><span class="mu" id="ht-msg">${SAKLAMA_GUN} gün güncellenmeyen ya da taburcu olalı ${SAKLAMA_GUN} gün geçen hastanın verisi kendiliğinden silinir.</span></div></div>
-      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.4.1')}</p>`;
+      <p class="q">Sürüm ${esc(typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '1.5.0')}</p>`;
     v.querySelectorAll('input[data-tur]').forEach(c => c.onchange = () => { const a = turAyarlari(); a[c.dataset.tur] = { ...(a[c.dataset.tur] || {}), acik: c.checked }; gmSet(K.tur, a); });
     v.querySelector('#ht-oto').onchange = e => { gmSet(K.oto, +e.target.value); otoKur(); cizDurum(); };
     v.querySelector('#ht-bdz').onchange = e => gmSet(K.bildirimDuzey, e.target.value);
