@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.5.4
+// @version      1.6.0
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
@@ -57,7 +57,7 @@
   const TARAMA_GUN = 3;          // her güncellemede son kaç günün raporları okunur
   const TABLO_GUN = 7;           // seyir tablosunda en fazla kaç gün
   const BEKLEME_MS = 400;
-  const K = { tema: 'tema', ozetTablo: 'ozetTablo', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi' };
+  const K = { tema: 'tema', ozetTablo: 'ozetTablo', ozetGorunum: 'ozetGorunum', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi' };
   // Varsayılan olarak okunmayacak rapor türleri (Ayarlar'dan değiştirilebilir)
   const VARSAYILAN_KAPALI = /EP[İI]KR[İI]Z|ONAM|ANAMNEZ|REÇETE|RECETE/i;
   // İlaç/diyet okunan raporlar: ilaç raporu, ilaç gözlem, hemşire gözlem kağıdı, bakım planı… (büyük/küçük harf fark etmez)
@@ -1059,6 +1059,22 @@
 #ht-app .kpi b{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}
 #ht-app .kpi span{color:var(--mu);font-size:13px}
 #ht-app .kpi .k b{color:var(--kr)}#ht-app .kpi .w b{color:var(--wa)}#ht-app .kpi .i b{color:var(--in)}#ht-app .kpi .o b{color:var(--ac)}
+#ht-app .seg{display:inline-flex;border:1px solid var(--ln);border-radius:9px;overflow:hidden;background:var(--pn)}
+#ht-app .seg button{border:0;background:none;color:var(--mu);font:inherit;font-size:13.5px;padding:6px 14px;cursor:pointer;min-height:34px}
+#ht-app .seg button+button{border-left:1px solid var(--ln)} #ht-app .seg button.on{background:var(--acb);color:var(--ac);font-weight:600}
+#ht-app .boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px;margin-bottom:14px}
+#ht-app .bx{background:var(--pn);border:1px solid var(--ln);border-top:5px solid var(--ln);border-radius:12px;box-shadow:var(--sh);padding:9px 11px 10px;cursor:pointer;display:flex;flex-direction:column;gap:5px;min-height:190px}
+#ht-app .bx:hover,#ht-app .bx:focus-visible{border-color:var(--ac);outline:none}
+#ht-app .bx.k{border-top-color:var(--kr);background:color-mix(in srgb,var(--krb) 45%,var(--pn))} #ht-app .bx.w{border-top-color:var(--wa)} #ht-app .bx.i{border-top-color:var(--in)}
+#ht-app .bx .bh{display:flex;align-items:baseline;gap:6px}
+#ht-app .bx .no{font-size:24px;font-weight:700;line-height:1;color:var(--ac);font-variant-numeric:tabular-nums}
+#ht-app .bx.k .no{color:var(--kr)}
+#ht-app .bx .r{margin-left:auto;font-size:12px;color:var(--mu);display:flex;gap:6px;align-items:center}
+#ht-app .bx .is{background:var(--wab);color:var(--wa);border-radius:6px;padding:0 6px;font-weight:600}
+#ht-app .bx .ad{font-weight:700;font-size:14px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ht-app .bx .bl{min-height:24px} #ht-app .bx .bl .al{white-space:normal;margin:0 3px 3px 0;font-size:12px}
+#ht-app .bx .bv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px 6px;border-top:1px solid var(--l2);padding-top:6px;margin-top:auto;font-size:13.5px;font-variant-numeric:tabular-nums}
+#ht-app .bx .bv .k{display:block;font-size:11px;color:var(--fa)}
 #ht-app .board{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;margin-bottom:14px}
 #ht-app .pc{background:var(--pn);border:1px solid var(--ln);border-left:5px solid var(--ln);border-radius:12px;box-shadow:var(--sh);padding:11px 14px;cursor:pointer;display:flex;flex-direction:column;gap:7px}
 #ht-app .pc:hover{border-color:var(--ac)} #ht-app .pc.k{border-left-color:var(--kr)} #ht-app .pc.w{border-left-color:var(--wa)} #ht-app .pc.i{border-left-color:var(--in)}
@@ -1078,6 +1094,7 @@
 #ht-app td.cH{background:color-mix(in srgb,var(--hi) 13%,transparent)} #ht-app td.cL{background:color-mix(in srgb,var(--lo) 11%,transparent)} #ht-app td.cK{background:color-mix(in srgb,var(--kr) 16%,transparent)}
 @media (max-width:760px){
   #ht-app .kpi{grid-template-columns:repeat(2,minmax(0,1fr))} #ht-app .kpi b{font-size:22px}
+  #ht-app .boxes{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px} #ht-app .bx{min-height:0;padding:8px 9px} #ht-app .bx .no{font-size:21px} #ht-app .bx .bv{font-size:12.5px;gap:3px 4px} #ht-app .bx .bv .k{font-size:10.5px}
   #ht-app .board{grid-template-columns:minmax(0,1fr)} #ht-app .labs{grid-template-columns:repeat(3,minmax(0,1fr))}
   #ht-app .pc .h .r{margin-left:0;flex-basis:100%}
   #ht-app .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1239,8 +1256,12 @@
     const yeniRapor = satirlar.reduce((t, x) => t + x.liste.filter(a => a.lvl === 'i' && /rapor/i.test(a.et)).length, 0);
     const acikIs = hs.reduce((t, h) => t + (h.yapilacak || []).filter(x => !x.ok).length, 0);
     const kpi = `<div class="kpi"><div class="k"><b>${say('k')}</b><span>kritik değerli hasta</span></div><div class="w"><b>${say('w')}</b><span>dikkat gerektiren</span></div><div class="i"><b>${yeniRapor}</b><span>yeni radyoloji raporu</span></div><div class="o"><b>${acikIs}</b><span>açık iş</span></div></div>`;
-    const tabloMu = !dar() && gmGet(K.ozetTablo, false);
-    const secim = `<div class="row" style="margin-bottom:10px"><label class="mu"><input type="checkbox" id="ht-sirala" ${S.oncelik ? 'checked' : ''}> Önem sırasına göre diz</label>${dar() ? '' : `<label class="mu"><input type="checkbox" id="ht-tablo" ${tabloMu ? 'checked' : ''}> Tablo görünümü</label>`}</div>`;
+    // Görünüm: kutu (varsayılan, tüm servis tek ekranda), kart (ayrıntılı) ya da tablo. Eski "tablo görünümü" ayarı korunur.
+    let gorunum = gmGet(K.ozetGorunum, gmGet(K.ozetTablo, false) ? 'tablo' : 'kutu');
+    if (!['kutu', 'kart', 'tablo'].includes(gorunum) || (dar() && gorunum === 'tablo')) gorunum = 'kutu';
+    const tabloMu = gorunum === 'tablo';
+    const secenek = [['kutu', 'Kutular'], ['kart', 'Kartlar'], ...(dar() ? [] : [['tablo', 'Tablo']])];
+    const secim = `<div class="row" style="margin-bottom:10px"><div class="seg" id="ht-gor" role="group" aria-label="Görünüm">${secenek.map(([d, ad]) => `<button data-g="${d}" class="${gorunum === d ? 'on' : ''}" aria-pressed="${gorunum === d}">${ad}</button>`).join('')}</div><label class="mu"><input type="checkbox" id="ht-sirala" ${S.oncelik ? 'checked' : ''}> Önem sırasına göre diz</label></div>`;
     const sirali = S.oncelik ? satirlar.slice().sort((a, b) => b.sira - a.sira) : satirlar;
     const kart = ({ h, liste, seri }) => {
       const p = pod(h), id = ilacDiyet(h), is = (h.yapilacak || []).filter(t => !t.ok).length;
@@ -1252,18 +1273,37 @@
         <div class="labs">${lablar || '<span class="q" style="grid-column:1/-1">Henüz laboratuvar sonucu okunmadı</span>'}</div>
         ${is ? `<div class="foot"><span>☐ ${is} açık iş</span></div>` : ''}</div>`;
     };
-    const ust = `<h1>Sabah özeti</h1><p class="sub">${hs.length} hasta · ${kac} hastada dikkat gerektiren bulgu · kartın sol şeridi en ciddi bulguyu gösterir. Gri değerler 2 günden eski.</p>${kpi}${secim}`;
+    // Kutu: oda numarası büyük, en ciddi iki bulgu, 8 temel değer, açık iş. Rengi en ciddi bulguya göre.
+    const KUTU_LAB = ['WBC', 'Hb', 'PLT', 'CRP', 'Kre', 'Na', 'K', 'Alb'];
+    const kutu = ({ h, liste, seri }) => {
+      const p = pod(h), is = (h.yapilacak || []).filter(t => !t.ok).length;
+      const onem = { k: 0, w: 1, i: 2 };
+      const bulgu = liste.slice().sort((a, b) => onem[a.lvl] - onem[b.lvl]);
+      const lablar = KUTU_LAB.map(k => { const son = (seri[k] || []).at(-1); if (!son) return `<div><span class="k">${k}</span><span class="q">—</span></div>`; const eski = gunFarki(Date.now(), son.t) > 1; return `<div><span class="k">${k}</span>${eski ? '<span class="q">' + fmt(son.v) + '</span>' : deger(son, ANAHTAR.find(a => a.k === k))}</div>`; }).join('');
+      return `<div class="bx ${duzey(liste)}" data-id="${esc(h.id)}" tabindex="0" role="button" aria-label="${esc((h.oda || '') + ' ' + h.ad)}">
+        <div class="bh"><span class="no">${esc(h.oda || '—')}</span><span class="r">${p != null ? 'POD ' + p : ''}${is ? `<span class="is" title="${is} açık iş">☐ ${is}</span>` : ''}</span></div>
+        <div class="ad">${esc(h.ad)}</div>
+        <div class="bl">${bulgu.length ? alHTML(bulgu.slice(0, 2)) + (bulgu.length > 2 ? `<span class="q">+${bulgu.length - 2}</span>` : '') : '<span class="q">Yeni bulgu yok</span>'}</div>
+        <div class="bv">${lablar}</div></div>`;
+    };
+    const ust = `<h1>Sabah özeti</h1><p class="sub">${hs.length} hasta · ${kac} hastada dikkat gerektiren bulgu · ${gorunum === 'kutu' ? 'kutunun üst şeridi' : 'kartın sol şeridi'} en ciddi bulguyu gösterir. Gri değerler 2 günden eski.</p>${kpi}${secim}`;
     const alt = `<p class="mu"><span class="kbd">↓</span> <span class="kbd">↑</span> ile hastalar arasında gezinin, <span class="kbd">Esc</span> ile kapatın.</p><p class="mu">Kritik: K &lt;3 / &gt;6, Na &lt;125 / &gt;155, Hb &lt;7, PLT &lt;50, WBC &lt;2 / &gt;30, laktat &gt;4, INR &gt;5, kreatinin &gt;4. Uyarı: CRP %30, PCT %50, WBC %30 (&gt;12) artış; Hb 2 g/dL düşüş; kreatinin bazalin 1,5 katı ya da 0,3 artış; laktat &gt;2.</p>`;
     if (tabloMu) {
       v.innerHTML = ust + `<div class="card" style="overflow:auto"><table><thead><tr><th>Oda</th><th>Hasta</th><th>Son 24 saat</th>${OZET_SUTUN.map(k => `<th class="n">${k}</th>`).join('')}<th class="n">İş</th></tr></thead>
       <tbody>${sirali.map(s => s.html).join('')}</tbody></table></div>` + alt;
       v.querySelector('tbody').onclick = e => { const tr = e.target.closest('tr.cl'); if (tr) { S.gorunum = 'hasta'; S.secili = tr.dataset.id; ciz(); } };
+    } else if (gorunum === 'kutu') {
+      v.innerHTML = ust + `<div class="boxes">${sirali.map(kutu).join('')}</div>` + alt;
+      const ac = c => { S.gorunum = 'hasta'; S.secili = c.dataset.id; ciz(); v.scrollTop = 0; };
+      const bx = v.querySelector('.boxes');
+      bx.onclick = e => { const c = e.target.closest('.bx'); if (c) ac(c); };
+      bx.onkeydown = e => { const c = e.target.closest('.bx'); if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); ac(c); } };
     } else {
       v.innerHTML = ust + `<div class="board">${sirali.map(kart).join('')}</div>` + alt;
       v.querySelector('.board').onclick = e => { const c = e.target.closest('.pc'); if (c) { S.gorunum = 'hasta'; S.secili = c.dataset.id; ciz(); v.scrollTop = 0; } };
     }
     v.querySelector('#ht-sirala').onchange = e => { S.oncelik = e.target.checked; ciz(); };
-    const tb = v.querySelector('#ht-tablo'); if (tb) tb.onchange = e => { gmSet(K.ozetTablo, e.target.checked); ciz(); };
+    v.querySelector('#ht-gor').onclick = e => { const b = e.target.closest('button'); if (b) { gmSet(K.ozetGorunum, b.dataset.g); ciz(); } };
   }
 
   /* ---------- hasta detayı ---------- */
