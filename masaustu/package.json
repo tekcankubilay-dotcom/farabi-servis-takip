@@ -1,0 +1,18 @@
+{
+  "name": "farabi-servis-takip-masaustu",
+  "productName": "Farabi Servis Takip",
+  "version": "1.0.0",
+  "description": "Farabi Servis Takip betiğinin kişisel Windows uygulaması. Veriler yalnız bu bilgisayarda, Windows hesabına bağlı şifreyle saklanır.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "betik": "node araclar/betik-kopyala.js",
+    "start": "npm run betik && electron .",
+    "test": "npm run betik && node testler/depo-test.js && node testler/guncelle-test.js && xvfb-run -a node testler/uygulama-test.js",
+    "paketle": "npm run betik && node araclar/paketle.js"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "@electron/packager": "20.3.1"
+  }
+}
