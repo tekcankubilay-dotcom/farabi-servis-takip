@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.6.1
+// @version      1.7.0
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
-// @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
+// @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Servisinize gelen konsültasyon isteklerini listeler. Hiçbir veriyi dışarı göndermez.
 // @match        https://farabidoktor.ktu.edu.tr/*
 // @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.min.js#sha256=1fc294eefda602e591a06c1d5af361cae23756b5a334fc2421d5f9accce038e5
 // @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.worker.min.js#sha256=99732130603cd4980f009a29a38a86373b43ffb9ae22c35ec85440f311ceddfc
@@ -33,6 +33,10 @@
  *   → /doktor_rapor_goruntule_modal/<anahtar>   (hastanın rapor kartları, [data-tur])
  *   → /view_report/<rapor anahtarı>             (pdf.js görüntüleyici)
  *   → /api/stream_pdf_proxy/<...>?t=<...>        (PDF)
+ *
+ * GELEN KONSÜLTASYONLAR (yalnız okunur; "Kabul Et" gibi hiçbir işlem yapılmaz)
+ *   /doktor_konsultasyon_bolum_sec            (servis kartları → a[href^="/dr_konsultasyon_listesi/"])
+ *   → /dr_konsultasyon_listesi/<anahtar>       (#aktif: bekleyen istekler, #arsiv: son 5 gün; .konsultasyon-card)
  */
 (function () {
   'use strict';
@@ -57,7 +61,7 @@
   const TARAMA_GUN = 3;          // her güncellemede son kaç günün raporları okunur
   const TABLO_GUN = 7;           // seyir tablosunda en fazla kaç gün
   const BEKLEME_MS = 400;
-  const K = { tema: 'tema', ozetTablo: 'ozetTablo', ozetGorunum: 'ozetGorunum', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi' };
+  const K = { tema: 'tema', ozetTablo: 'ozetTablo', ozetGorunum: 'ozetGorunum', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi', gelenKons: 'gelenKons', gorulenKons: 'gorulenKons', bilinenKons: 'bilinenKons', konsIzle: 'gelenKonsIzle' };
   // Varsayılan olarak okunmayacak rapor türleri (Ayarlar'dan değiştirilebilir)
   const VARSAYILAN_KAPALI = /EP[İI]KR[İI]Z|ONAM|ANAMNEZ|REÇETE|RECETE/i;
   // İlaç/diyet okunan raporlar: ilaç raporu, ilaç gözlem, hemşire gözlem kağıdı, bakım planı… (büyük/küçük harf fark etmez)
@@ -290,6 +294,7 @@
     rapListe: 'Hastanın rapor listesi açılamadı',
     pdfjs: 'PDF okuma kütüphanesi (pdf.js) yüklenemedi',
     oturum: 'Portal oturumu kapanmış; yeniden giriş yapılmalı',
+    kons: 'Gelen konsültasyon listesi okunamadı',
   };
   let sorunlar = {};
 
@@ -929,6 +934,99 @@
     const cevaplandi = /cevap|yanıt|öneri|değerlendir|kanaat|görüldü|muayene/i.test(t);
     return { bolum, oneri, cevaplandi };
   }
+
+  /* =================== gelen konsültasyonlar (servisimize istenenler) =================== */
+  // Portalın Konsültasyon modülü. Betik yalnızca okur; isteği kabul etmez, hekim atamaz.
+  const KONS_SERVIS_SAYFASI = '/doktor_konsultasyon_bolum_sec';
+  const KONS_LISTE_RE = /^\/dr_konsultasyon_listesi\/[A-Za-z0-9_\-.]+$/;
+  const RAPOR_ANAHTAR_RE = /^[A-Za-z0-9_\-.]+$/;
+  const metinAl = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
+  function konsServisleri(doc) {
+    const out = [];
+    for (const a of doc.querySelectorAll('a[href*="/dr_konsultasyon_listesi/"]')) {
+      const url = a.getAttribute('href').replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0];
+      if (KONS_LISTE_RE.test(url) && !out.some(x => x.url === url)) out.push({ ad: metinAl(a.querySelector('.mn-liste-karti__baslik') || a), url });
+    }
+    return out;
+  }
+  // Bir servisin konsültasyon listesi sayfası → kayıtlar. Aynı istek hem #aktif hem #arsiv altında olabilir; birleştirilir.
+  function gelenKonsAyristir(doc, servis) {
+    const harita = new Map();
+    for (const [bolme, aktif] of [['#aktif', true], ['#arsiv', false]]) {
+      for (const c of doc.querySelectorAll(`${bolme} .konsultasyon-card`)) {
+        const id = (c.id || '').replace(/^card-(arsiv-)?/, '');
+        if (!id) continue;
+        const alan = {};
+        for (const hucre of c.querySelectorAll('.kons-card__grid > div')) { const [e, d] = hucre.children; if (e && d) alan[trKucuk(metinAl(e))] = d; }
+        const al = (...adlar) => { for (const a of adlar) if (alan[trKucuk(a)]) return metinAl(alan[trKucuk(a)]); return ''; };
+        const tm = al('Tarih', 'İstem Tarihi').match(/(\d{2})\.(\d{2})\.(\d{4})(?:\D*(\d{1,2}):(\d{2}))?/);
+        const istem = tm ? new Date(+tm[3], +tm[2] - 1, +tm[1], tm[4] ? +tm[4] : 0, tm[5] ? +tm[5] : 0).getTime() : null;
+        // Başlık altı: "<isteyen birim> • <isteyen hekim>"
+        const [isteyen = '', hekim = ''] = metinAl(c.querySelector('.kons-card__head p')).split('•').map(x => x.trim());
+        let not = '';
+        for (const d of c.querySelectorAll('.card-details > div:not(.kons-card__grid)')) {
+          const [e, m] = d.children;
+          if (e && m && /not/i.test(metinAl(e))) { not = (m.innerText || m.textContent || '').trim(); break; }
+        }
+        if (!not) not = metinAl(c.querySelector(`[id^="note-"]`));
+        const ehkno = metinAl(c.querySelector('[id^="encrypted-hkno-"]'));
+        const k = {
+          id, servis: servis ? servis.ad : '', servisUrl: servis ? servis.url : '',
+          ad: metinAl(c.querySelector('.kons-card__title h3')),
+          rozet: metinAl(c.querySelector('.kons-card__title .badge')),
+          isteyen, hekim, istem, saatli: !!(tm && tm[4]), protokol: al('Protokol', 'Hasta No'), yer: al('Hastanın Yeri', 'Kat/Yer').replace(/^-$/, ''),
+          not, raporAnahtari: RAPOR_ANAHTAR_RE.test(ehkno) ? ehkno : '', aktif,
+        };
+        const once = harita.get(id);
+        if (!once) harita.set(id, k);
+        else { for (const [a, v] of Object.entries(k)) if (!once[a] && v) once[a] = v; once.aktif = once.aktif || aktif; }
+      }
+    }
+    // "Toplam N kayıt" yazıp hiç kart bulunamıyorsa sayfanın yapısı değişmiş demektir
+    const toplam = num(metinAl(doc.querySelector('#aktif .mn-hero p')) || '');
+    const yapiBozuk = !!toplam && !doc.querySelectorAll('#aktif .konsultasyon-card').length;
+    return { kayitlar: [...harita.values()], yapiBozuk };
+  }
+  // Bekleyenler önce (en eski istem en üstte), sonra son 5 günün arşivi (yeniden eskiye)
+  const gelenKonsSirala = l => l.slice().sort((a, b) => (b.aktif - a.aktif) || (a.aktif ? (a.istem || 0) - (b.istem || 0) : (b.istem || 0) - (a.istem || 0)));
+  const bekleyenKons = () => (gmGet(K.gelenKons, null)?.kayitlar || []).filter(k => k.aktif);
+  const gorulmemisKons = () => { const g = new Set(gmGet(K.gorulenKons, [])); return bekleyenKons().filter(k => !g.has(k.id)); };
+  async function gelenKonsGuncelle(log) {
+    if (!gmGet(K.konsIzle, true)) return null;
+    const onceki = gmGet(K.gelenKons, null);
+    const kayit = { t: Date.now(), servisler: [], kayitlar: [], hata: '' };
+    try {
+      const sdoc = new DOMParser().parseFromString(await getText(KONS_SERVIS_SAYFASI), 'text/html');
+      kayit.servisler = konsServisleri(sdoc);
+      for (const s of kayit.servisler) {
+        const { kayitlar, yapiBozuk } = gelenKonsAyristir(new DOMParser().parseFromString(await getText(s.url), 'text/html'), s);
+        if (yapiBozuk) { kayit.hata = 'Konsültasyon listesinin yapısı değişmiş olabilir'; sorunEkle('kons', s.ad); }
+        kayit.kayitlar.push(...kayitlar);
+        await sleep(BEKLEME_MS);
+      }
+      if (!kayit.servisler.length) kayit.hata = 'Konsültasyon modülünde servis bulunamadı';
+    } catch (e) {
+      kayit.hata = e.sorun === 'oturum' ? 'Portal oturumu kapanmış' : `Konsültasyon listesi alınamadı (${e.message})`;
+      if (e.sorun === 'oturum') sorunEkle('oturum'); else sorunEkle('kons', e.message);
+      if (onceki) { kayit.kayitlar = onceki.kayitlar; kayit.servisler = onceki.servisler; kayit.t = onceki.t; }
+    }
+    gmSet(K.gelenKons, kayit);
+    // Listeden düşen isteklerin "görüldü" işaretleri silinir
+    const idler = new Set(kayit.kayitlar.map(k => k.id));
+    gmSet(K.gorulenKons, gmGet(K.gorulenKons, []).filter(id => idler.has(id)));
+    const bek = kayit.kayitlar.filter(k => k.aktif).length;
+    if (log) log(kayit.hata ? `Gelen konsültasyonlar: ${kayit.hata}` : `Gelen konsültasyonlar: ${bek} bekleyen istek`);
+    return kayit;
+  }
+  // Bildirim için: daha önce hiç görülmemiş bekleyen istekler. İlk okumada hepsi "bilinen" sayılır, bildirim gitmez.
+  function yeniGelenKons() {
+    const bek = bekleyenKons();
+    const bilinen = gmGet(K.bilinenKons, null);
+    gmSet(K.bilinenKons, bek.map(k => k.id).concat((bilinen || []).filter(id => !bek.some(k => k.id === id))).slice(-300));
+    if (!bilinen) return [];
+    const b = new Set(bilinen);
+    return bek.filter(k => !b.has(k.id));
+  }
   function radSonuc(metin) {
     const m = metin.match(/(SONUÇ|Sonuç|KANAAT|Kanaat|YORUM|Yorum|İZLENİM|İzlenim)\s*:?\s*([\s\S]+)/);
     if (!m) return { govde: metin, sonuc: '' };
@@ -1077,7 +1175,8 @@
 #ht-app .card,#ht-app .tc{box-shadow:var(--sh);border-radius:12px}
 #ht-app .prog{height:3px;background:var(--l2);flex:none}#ht-app .prog i{display:block;height:100%;width:0;background:var(--ac);transition:width .3s}
 #ht-app .tema{border:1px solid var(--ln);background:var(--pn);border-radius:8px;padding:6px 10px;cursor:pointer}
-#ht-app .kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+#ht-app .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+#ht-app .kpi .tik{cursor:pointer}#ht-app .kpi .tik:hover{border-color:var(--ac)}
 #ht-app .kpi div{background:var(--pn);border:1px solid var(--ln);border-radius:12px;padding:9px 14px;box-shadow:var(--sh)}
 #ht-app .kpi b{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}
 #ht-app .kpi span{color:var(--mu);font-size:13px}
@@ -1173,7 +1272,8 @@
     const k = hastalar().filter(h => !h.taburcu).reduce((s, h) => s + sayac(uyarilar(h).liste).k, 0);
     const s = gmGet(K.sorun, null);
     const sorunVar = s && s.liste && Object.keys(s.liste).length;
-    fab.innerHTML = 'Takip' + (k ? `<b>${k}</b>` : '') + (sorunVar ? '<b style="background:#a15c00" title="Son güncellemede okunamayan veriler var">!</b>' : '');
+    const ky = gmGet(K.konsIzle, true) ? gorulmemisKons().length : 0;
+    fab.innerHTML = 'Takip' + (k ? `<b>${k}</b>` : '') + (ky ? `<b style="background:#2563eb" title="${ky} yeni konsültasyon isteği">K${ky}</b>` : '') + (sorunVar ? '<b style="background:#a15c00" title="Son güncellemede okunamayan veriler var">!</b>' : '');
   }
 
   const S = { gorunum: 'ozet', secili: null, psekme: 'lab', tumParam: false, ara: '', calisiyor: false, log: [], ilerleme: '', oran: 0, oncelik: true };
@@ -1205,7 +1305,7 @@
     app.style.zoom = gmGet(K.boyut, 1);
     app.innerHTML = `<div class="top"><span class="brand">Servis Takip</span>
       <button class="btn mob" id="ht-menu">☰ Hastalar</button>
-      <div class="tabs"><button data-g="ozet">Sabah özeti</button><button data-g="sec">Hasta seçimi</button><button data-g="ayar">Ayarlar</button></div>
+      <div class="tabs"><button data-g="ozet">Sabah özeti</button><button data-g="kons">Konsültasyon</button><button data-g="sec">Hasta seçimi</button><button data-g="ayar">Ayarlar</button></div>
       <div class="durum" id="ht-durum"></div>
       <button class="tema" id="ht-tema" title="Gündüz / gece nöbeti teması">${temaEtiket(gmGet(K.tema, 'gun') === 'gece')}</button><button class="btn masa" id="ht-excel">Excel'e aktar</button><button class="btn p" id="ht-gunc">Güncelle</button><button class="btn" id="ht-kapat">Kapat</button></div>
       <div class="prog"><i id="ht-prog"></i></div>
@@ -1226,7 +1326,8 @@
     app.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.g === S.gorunum));
     cizDurum(); cizListe();
     const v = app.querySelector('#ht-view');
-    ({ ozet: cizOzet, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi })[S.gorunum](v);
+    ({ ozet: cizOzet, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi, kons: cizGelenKons })[S.gorunum](v);
+    sekmeRozeti();
     const bant = sorunBandi();
     if (bant) { v.insertAdjacentHTML('afterbegin', bant); v.querySelector('#ht-sorun-kapat').onclick = () => { S.sorunGizle = gmGet(K.sorun).t; ciz(); }; }
   }
@@ -1262,7 +1363,9 @@
   /* ---------- sabah özeti ---------- */
   function cizOzet(v) {
     const hs = hastalar().filter(h => !h.taburcu);
-    if (!hs.length) { v.innerHTML = `<div class="empty">Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden takip edeceğiniz hastaları seçip <b>Güncelle</b>'ye basın.</div>`; return; }
+    const konsKutu = () => { const kk = v.querySelector('#ht-kpi-kons'); if (kk) kk.onclick = kk.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); S.gorunum = 'kons'; S.secili = null; ciz(); }; };
+    const konsKpi = () => gmGet(K.konsIzle, true) ? `<div class="${gorulmemisKons().length ? 'k' : 'i'} tik" id="ht-kpi-kons" role="button" tabindex="0" title="Gelen konsültasyonları aç"><b>${bekleyenKons().length}</b><span>bekleyen konsültasyon${gorulmemisKons().length ? ` · ${gorulmemisKons().length} yeni` : ''}</span></div>` : '';
+    if (!hs.length) { v.innerHTML = (konsKpi() ? `<div class="kpi">${konsKpi()}</div>` : '') + `<div class="empty">Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden takip edeceğiniz hastaları seçip <b>Güncelle</b>'ye basın.</div>`; konsKutu(); return; }
     const satirlar = hs.map(h => {
       const { liste, seri } = uyarilar(h);
       const p = pod(h);
@@ -1278,7 +1381,7 @@
     const say = l => hs.filter(h => duzey(satirlar.find(x => x.h === h).liste) === l).length;
     const yeniRapor = satirlar.reduce((t, x) => t + x.liste.filter(a => a.lvl === 'i' && /rapor/i.test(a.et)).length, 0);
     const acikIs = hs.reduce((t, h) => t + (h.yapilacak || []).filter(x => !x.ok).length, 0);
-    const kpi = `<div class="kpi"><div class="k"><b>${say('k')}</b><span>kritik değerli hasta</span></div><div class="w"><b>${say('w')}</b><span>dikkat gerektiren</span></div><div class="i"><b>${yeniRapor}</b><span>yeni radyoloji raporu</span></div><div class="o"><b>${acikIs}</b><span>açık iş</span></div></div>`;
+    const kpi = `<div class="kpi"><div class="k"><b>${say('k')}</b><span>kritik değerli hasta</span></div><div class="w"><b>${say('w')}</b><span>dikkat gerektiren</span></div><div class="i"><b>${yeniRapor}</b><span>yeni radyoloji raporu</span></div><div class="o"><b>${acikIs}</b><span>açık iş</span></div>${konsKpi()}</div>`;
     // Görünüm: kutu (varsayılan, tüm servis tek ekranda), kart (ayrıntılı) ya da tablo. Eski "tablo görünümü" ayarı korunur.
     let gorunum = gmGet(K.ozetGorunum, gmGet(K.ozetTablo, false) ? 'tablo' : 'kutu');
     if (!['kutu', 'kart', 'tablo'].includes(gorunum) || (dar() && gorunum === 'tablo')) gorunum = 'kutu';
@@ -1326,6 +1429,7 @@
       v.querySelector('.board').onclick = e => { const c = e.target.closest('.pc'); if (c) { S.gorunum = 'hasta'; S.secili = c.dataset.id; ciz(); v.scrollTop = 0; } };
     }
     v.querySelector('#ht-sirala').onchange = e => { S.oncelik = e.target.checked; ciz(); };
+    konsKutu();
     v.querySelector('#ht-gor').onclick = e => { const b = e.target.closest('button'); if (b) { gmSet(K.ozetGorunum, b.dataset.g); ciz(); } };
   }
 
@@ -1528,6 +1632,50 @@
       hastaYaz(x); b.textContent = 'Eklendi ✓'; b.disabled = true; cizListe();
     });
   }
+
+  /* ---------- gelen konsültasyonlar ---------- */
+  function bekleme(t) {
+    if (!t) return '';
+    const dk = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return dk < 60 ? `${dk} dk` : dk < 1440 ? `${Math.floor(dk / 60)} sa ${dk % 60 ? (dk % 60) + ' dk' : ''}`.trim() : `${Math.floor(dk / 1440)} gün ${Math.floor((dk % 1440) / 60)} sa`;
+  }
+  function cizGelenKons(v) {
+    const veri = gmGet(K.gelenKons, null);
+    const izle = gmGet(K.konsIzle, true);
+    const gorulen = new Set(gmGet(K.gorulenKons, []));
+    const liste = gelenKonsSirala(veri?.kayitlar || []);
+    const bek = liste.filter(k => k.aktif), ars = liste.filter(k => !k.aktif);
+    const tz = t => t ? new Date(t).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const kart = k => {
+      const yeni = k.aktif && !gorulen.has(k.id);
+      const uzun = k.aktif && k.istem && Date.now() - k.istem > 24 * 36e5;
+      const rapor = k.raporAnahtari ? `<a class="kaynak" href="/doktor_rapor_goruntule_modal/${encodeURIComponent(k.raporAnahtari)}" target="_blank" rel="noopener">Hastanın raporları ↗</a>` : '';
+      const portal = k.servisUrl && KONS_LISTE_RE.test(k.servisUrl) ? `<a class="kaynak" href="${esc(k.servisUrl)}" target="_blank" rel="noopener">Portalda aç ↗</a>` : '';
+      return `<div class="item"><div class="ih"><b>${esc(k.ad || 'Ad okunamadı')}</b>${yeni ? '<span class="bdg i">yeni</span>' : ''}<span class="pill ${k.aktif && uzun ? 'pos' : 'bekliyor'}">${k.aktif ? 'Bekliyor' + (k.istem ? ' · ' + bekleme(k.istem) : '') : esc(k.rozet || 'Arşiv')}</span><span class="d">istem ${k.saatli === false && k.istem ? new Date(k.istem).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' }) : tz(k.istem)}</span></div>
+        <div class="mu" style="margin-top:4px"><b>${esc(k.isteyen || 'İsteyen birim okunamadı')}</b>${k.hekim ? ' · ' + esc(k.hekim) : ''}${k.yer ? ' · Yer: ' + esc(k.yer) : ''}${k.protokol ? ' · ' + esc(k.protokol) : ''}${liste.some(x => x.servis !== k.servis) ? ' · ' + esc(k.servis) : ''}</div>
+        ${k.not ? `<div class="conc" style="max-height:220px;overflow:auto;white-space:pre-wrap"><b>Not:</b> ${esc(k.not)}</div>` : ''}
+        <div class="row" style="margin-top:8px">${portal}${rapor}</div></div>`;
+    };
+    const ust = `<h1>Gelen konsültasyonlar</h1><p class="sub">Servisinize başka birimlerin istediği konsültasyonlar. ${veri ? 'Son okuma ' + tz(veri.t) + '.' : 'Henüz okunmadı.'} Kabul işlemi portalda yapılır; betik yalnızca okur.</p>
+      <div class="row" style="margin-bottom:10px"><button class="btn p" id="ht-kons-yenile" ${izle ? '' : 'disabled'}>Şimdi yenile</button>${veri?.hata ? `<span class="pill pos">${esc(veri.hata)}</span>` : ''}${izle ? '' : '<span class="mu">Gelen konsültasyon takibi Ayarlar\'dan kapatılmış.</span>'}</div>`;
+    v.innerHTML = ust
+      + `<div class="card"><h2>Bekleyen istekler<span class="r">${bek.length}</span></h2>${bek.map(kart).join('') || '<div class="empty">Bekleyen konsültasyon isteği yok.</div>'}</div>`
+      + (ars.length ? `<div class="card"><h2>Son 5 gün<span class="r">bekleyen listesinde olmayanlar</span></h2>${ars.map(kart).join('')}</div>` : '')
+      + `<p class="mu">24 saati geçen bekleyen istekler kırmızı gösterilir. Bu sayfayı açtığınızda "yeni" işaretleri görüldü sayılır.</p>`;
+    v.querySelector('#ht-kons-yenile').onclick = async e => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Okunuyor…';
+      await gelenKonsGuncelle(m => S.log.push(m));
+      fabGuncelle(); if (app && S.gorunum === 'kons') ciz();
+    };
+    // Açılan sayfadaki bekleyen istekler görüldü sayılır (rozet bir sonraki çizimde kalkar)
+    gmSet(K.gorulenKons, [...new Set([...gorulen, ...bek.map(k => k.id)])]);
+    sekmeRozeti();
+  }
+  function sekmeRozeti() {
+    const b = app && app.querySelector('.tabs button[data-g="kons"]'); if (!b) return;
+    const n = bekleyenKons().length, y = gorulmemisKons().length;
+    b.innerHTML = `Konsültasyon${n ? ` <span class="bdg ${y ? 'k' : 'i'}" title="${n} bekleyen${y ? ', ' + y + ' yeni' : ''}">${n}</span>` : ''}`;
+  }
   function cizMetinler(pb, list) {
     pb.innerHTML = list.map(r => `<div class="item"><div class="ih"><b>${esc(r.baslik)}</b><span class="d">${r.tarih ? new Date(r.tarih).toLocaleDateString('tr-TR') : ''}</span></div><div class="raw">${esc(r.metin || '')}</div></div>`).join('');
   }
@@ -1592,6 +1740,7 @@
         <div class="row" style="margin-bottom:8px"><label class="row">Kontrol sıklığı <select id="ht-oto"><option value="0" ${oto == 0 ? 'selected' : ''}>Kapalı</option><option value="30" ${oto == 30 ? 'selected' : ''}>30 dakikada bir</option><option value="60" ${oto == 60 ? 'selected' : ''}>Saat başı</option></select></label>
         <label class="row">Bildirim <select id="ht-bdz">${[['kritik', 'Sadece kritik değerler'], ['onemli', 'Kritik + belirgin değişim + üreme + konsültasyon'], ['hepsi', 'Yukarıdakiler + yeni tüm referans dışı değerler']].map(([v2, l]) => `<option value="${v2}" ${gmGet(K.bildirimDuzey, 'onemli') === v2 ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <button class="btn" id="ht-deneme">Deneme bildirimi gönder</button></div>
+        <label class="row" style="margin-bottom:8px"><input type="checkbox" id="ht-konsizle" ${gmGet(K.konsIzle, true) ? 'checked' : ''}> Servisime gelen konsültasyon isteklerini izle (her güncellemede okunur, yeni istek bildirilir)</label>
         <p class="mu" style="margin:0">Yalnızca yeni bulgular bildirilir; aynı bulgu aynı gün tekrar bildirilmez. Bildirimde hasta adı yoktur, yalnızca oda ve değer. Portal oturumu kapanırsa ayrıca bildirim gelir.</p>
         <div class="row" style="margin:10px 0 4px;padding-top:10px;border-top:1px solid var(--l2)"><label class="row"><input type="checkbox" id="ht-ntfy" ${gmGet(K.ntfyAcik, false) ? 'checked' : ''} ${typeof GM_xmlhttpRequest === 'function' ? '' : 'disabled'}> Telefona içeriksiz uyarı gönder (ntfy)</label><button class="btn" id="ht-ntfy-dene" ${gmGet(K.ntfyAcik, false) ? '' : 'disabled'}>Telefona deneme gönder</button></div>
         <p class="mu" style="margin:0">Uyarıda hasta, oda ya da değer olmaz; yalnızca "3 yeni bulgu, kritik değer var" gibi bir cümle. iPhone'a ntfy uygulamasını kurup şu kanala abone olun: <b style="user-select:all">${esc(gmGet(K.ntfyAcik, false) ? ntfyKanal() : '(açınca oluşturulur)')}</b>. Kanal adını kimseyle paylaşmayın.</p>
@@ -1602,6 +1751,7 @@
     v.querySelectorAll('input[data-tur]').forEach(c => c.onchange = () => { const a = turAyarlari(); a[c.dataset.tur] = { ...(a[c.dataset.tur] || {}), acik: c.checked }; gmSet(K.tur, a); });
     v.querySelector('#ht-oto').onchange = e => { gmSet(K.oto, +e.target.value); otoKur(); cizDurum(); };
     v.querySelector('#ht-bdz').onchange = e => gmSet(K.bildirimDuzey, e.target.value);
+    v.querySelector('#ht-konsizle').onchange = e => { gmSet(K.konsIzle, e.target.checked); if (!e.target.checked) { gmDel(K.gelenKons); gmDel(K.bilinenKons); gmDel(K.gorulenKons); } fabGuncelle(); };
     v.querySelector('#ht-ntfy').onchange = e => { gmSet(K.ntfyAcik, e.target.checked); if (e.target.checked) ntfyKanal(); ciz(); };
     v.querySelector('#ht-ntfy-dene').onclick = e => { e.target.textContent = telefonaUyar('Deneme: Servis Takip telefon uyarısı çalışıyor.') ? 'Gönderildi' : 'Gönderilemedi'; };
     v.querySelector('#ht-deneme').onclick = e => { e.target.textContent = bildir('Servis Takip · deneme', ['Oda 000: bu bir deneme bildirimidir']) ? 'Gönderildi, ekranın sağ üstüne bakın' : 'Bildirim gönderilemedi'; };
@@ -1786,7 +1936,10 @@
     taburcuKontrol(liste);
     const takip = takipListesi();
     const secili = liste.filter(h => takip.has(h.id));
-    if (!secili.length) { if (!sessiz) { S.gorunum = 'sec'; ciz(); } return; }
+    if (!secili.length) {
+      await gelenKonsGuncelle(m => S.log.push(m)); konsBildir(sessiz); fabGuncelle();
+      if (!sessiz) { S.gorunum = 'sec'; ciz(); } return;
+    }
     S.calisiyor = true; if (app) cizDurum();
     if (!(await kilitAl())) {
       S.calisiyor = false;
@@ -1798,6 +1951,8 @@
     S.log = [`${new Date().toLocaleString('tr-TR')} · ${secili.length} hasta`];
     let i = 0, toplam = 0;
     try {
+      S.ilerleme = 'Gelen konsültasyonlar okunuyor'; if (app) cizDurum();
+      await gelenKonsGuncelle(m => S.log.push(m));
       for (const h of secili) {
         i++; S.ilerleme = `${i}/${secili.length} hasta okunuyor`; S.oran = (i - 1) / secili.length; if (app) cizDurum();
         kilitTazele();
@@ -1809,6 +1964,7 @@
       sorunKaydet(secili.length);
       gmSet(K.sonGun, Date.now());
       bildirimGonder(onceKritik, sessiz);
+      konsBildir(sessiz);
     } finally {
       S.calisiyor = false; kilitBirak();
       fabGuncelle();
@@ -1843,6 +1999,14 @@
     if (!gmGet(K.ntfyAcik, false) || typeof GM_xmlhttpRequest !== 'function') return false;
     GM_xmlhttpRequest({ method: 'POST', url: `https://ntfy.sh/${ntfyKanal()}`, data: metin, headers: { Title: 'Servis Takip', Priority: oncelik || 'default', Tags: 'hospital' } });
     return true;
+  }
+  // Yeni gelen konsültasyon isteği: masaüstü bildiriminde yalnız isteyen birim (hasta adı yok); telefona yalnız sayı
+  function konsBildir(sessiz) {
+    if (!gmGet(K.konsIzle, true)) return;
+    const yeni = yeniGelenKons();
+    if (!yeni.length || !sessiz || gmGet(K.bildirimDuzey, 'onemli') === 'kritik') return;
+    bildir(`Servis Takip · ${yeni.length} yeni konsültasyon isteği`, yeni.map(k => `${k.isteyen || 'Bir birim'} konsültasyon istedi`));
+    telefonaUyar(`${yeni.length} yeni konsültasyon isteği. Ayrıntı için portala bakın.`);
   }
   function bildirimGonder(onceki, sessiz) {
     const duzey = gmGet(K.bildirimDuzey, 'onemli');
