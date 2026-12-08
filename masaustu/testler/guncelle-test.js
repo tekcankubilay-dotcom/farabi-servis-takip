@@ -8,6 +8,7 @@ const { yeniSurumuIndir, klasordenOku, BETIK_ADRESI } = require('../guncelle');
 
 const paket = path.join(__dirname, '..', 'betik');
 const asil = fs.readFileSync(path.join(paket, 'farabi-servis-takip.user.js'), 'utf8');
+const asilSurum = asil.match(/@version\s+(\S+)/)[1];
 const kutuphane = ad => fs.readFileSync(path.join(paket, ad));
 const yanit = b => ({ ok: true, status: 200, text: async () => b.toString(), arrayBuffer: async () => Buffer.from(b) });
 
@@ -23,11 +24,11 @@ function sahteGetir(betik, degistir = {}) {
   const yeni = asil.replace(/@version\s+\S+/, '@version 9.9.9');
   const klasor = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gunc-')), 'betik');
 
-  let s = await yeniSurumuIndir({ getir: sahteGetir(asil), klasor, mevcutSurum: '1.5.4' });
-  assert.deepStrictEqual(s, { yeni: false, surum: '1.5.4' });
+  let s = await yeniSurumuIndir({ getir: sahteGetir(asil), klasor, mevcutSurum: asilSurum });
+  assert.deepStrictEqual(s, { yeni: false, surum: asilSurum });
   assert.ok(!fs.existsSync(klasor));
 
-  s = await yeniSurumuIndir({ getir: sahteGetir(yeni), klasor, mevcutSurum: '1.5.4' });
+  s = await yeniSurumuIndir({ getir: sahteGetir(yeni), klasor, mevcutSurum: asilSurum });
   assert.strictEqual(s.yeni, true);
   assert.strictEqual(klasordenOku(klasor).bilgi.version, '9.9.9');
 
