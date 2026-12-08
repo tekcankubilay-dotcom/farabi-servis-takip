@@ -1,7 +1,7 @@
 {
   "name": "farabi-servis-takip-masaustu",
   "productName": "Farabi Servis Takip",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Farabi Servis Takip betiğinin kişisel Windows uygulaması. Veriler yalnız bu bilgisayarda, Windows hesabına bağlı şifreyle saklanır.",
   "main": "main.js",
   "private": true,

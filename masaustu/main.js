@@ -15,6 +15,8 @@ const BOLUM = 'persist:farabi';
 const TEST_ADRESI = !app.isPackaged && process.env.FARABI_TEST_URL;
 const PORTAL = TEST_ADRESI || 'https://farabidoktor.ktu.edu.tr/';
 const PORTAL_HOST = new URL(PORTAL).host;
+// Test: sahte portalla da güncelleme denetimi çalışsın (yalnız paketlenmemiş sürüm).
+const OTO_DENETIM = !TEST_ADRESI || (!app.isPackaged && !!process.env.FARABI_GUNCELLEME_TEST);
 
 if (process.env.FARABI_VERI_KLASORU && !app.isPackaged) app.setPath('userData', process.env.FARABI_VERI_KLASORU);
 app.setAppUserModelId('tr.edu.ktu.farabi.servistakip');
@@ -86,20 +88,52 @@ function betigiHazirla() {
   };
 }
 
-async function guncellemeDenetle(elle) {
+// Güncelleme kaydı: ne zaman denendi, ne oldu (sorun çıkarsa bakmak için). Hasta verisi içermez.
+function kayit(metin) {
   try {
-    const s = await yeniSurumuIndir({ getir: u => net.fetch(u, { cache: 'no-store' }), klasor: veriYolu('betik'), mevcutSurum: betikOnbellek ? betikOnbellek.surum : '0' });
+    const dosya = veriYolu('guncelleme.log');
+    if (fs.existsSync(dosya) && fs.statSync(dosya).size > 100000) fs.renameSync(dosya, dosya + '.eski');
+    fs.appendFileSync(dosya, `${new Date().toISOString()} ${metin}\n`);
+  } catch (e) { /* önemli değil */ }
+}
+
+function basligiYaz() {
+  for (const w of BrowserWindow.getAllWindows()) w.setTitle(`Farabi Servis Takip · betik ${betikOnbellek ? betikOnbellek.surum : '?'}`);
+}
+
+// Tampermonkey gibi düzenli denetler: açılışta, sonra her 30 dakikada bir ve pencere öne gelince (son denetimden 30 dk geçtiyse).
+const DENETIM_ARALIGI = 30 * 60 * 1000;
+let sonDenetim = 0, denetleniyor = false, yenilemeSoruldu = null;
+async function guncellemeDenetle(elle) {
+  if (denetleniyor) return;
+  denetleniyor = true; sonDenetim = Date.now();
+  const once = betikOnbellek ? betikOnbellek.surum : '0';
+  try {
+    const s = await yeniSurumuIndir({ getir: u => net.fetch(u, { cache: 'no-store' }), klasor: veriYolu('betik'), mevcutSurum: once });
+    kayit(`denetim: mevcut ${once}, depodaki ${s.surum}${s.yeni ? ', indirildi' : ''}`);
     if (s.yeni) {
       betigiHazirla();
-      const n = new Notification({ title: 'Servis Takip güncellendi', body: `Betik ${s.surum} indirildi. Sayfa yenilenince geçerli olur.` });
-      n.on('click', () => pencere && pencere.webContents.reload());
-      n.show();
+      basligiYaz();
+      yenilemeyiSor(s.surum);
     } else if (elle) {
-      dialog.showMessageBox(pencere, { message: `Betik güncel (${betikOnbellek ? betikOnbellek.surum : '?'}).` });
+      dialog.showMessageBox(pencere, { message: `Betik güncel (${once}).` });
     }
   } catch (e) {
+    kayit(`denetim hatası: ${e.message || e}`);
     if (elle) dialog.showMessageBox(pencere, { type: 'warning', message: 'Güncelleme denetlenemedi', detail: String(e.message || e) });
-  }
+  } finally { denetleniyor = false; }
+}
+
+// Yeni betik sayfa yenilenince çalışır. Çalışan bir güncellemeyi bölmemek için sorulur.
+async function yenilemeyiSor(surum) {
+  if (!pencere || yenilemeSoruldu === surum) return;
+  yenilemeSoruldu = surum;
+  const { response } = await dialog.showMessageBox(pencere, {
+    type: 'info', buttons: ['Şimdi yenile', 'Sonra'], defaultId: 0, cancelId: 1,
+    message: `Servis Takip ${surum} indirildi`,
+    detail: 'Yeni sürüm sayfa yenilenince geçerli olur. Şu an rapor okuyorsa bitmesini bekleyip yenileyin (F5).',
+  });
+  if (response === 0) for (const w of BrowserWindow.getAllWindows()) w.webContents.reload();
 }
 
 /* ---------- köprü (preload ↔ ana süreç) ---------- */
@@ -147,7 +181,7 @@ function guvenlikKur() {
     wc.on('will-redirect', (e, u) => { if (!iceridenAcilir(u)) { e.preventDefault(); disaridaAc(u); } });
     wc.on('will-attach-webview', e => e.preventDefault());
     wc.setWindowOpenHandler(({ url }) => {
-      if (iceridenAcilir(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: webAyarlari() } };
+      if (iceridenAcilir(url)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, title: `Farabi Servis Takip · betik ${betikOnbellek ? betikOnbellek.surum : '?'}`, webPreferences: webAyarlari() } };
       disaridaAc(url);
       return { action: 'deny' };
     });
@@ -201,6 +235,9 @@ function pencereAc() {
   pencere = new BrowserWindow({ width: 1400, height: 900, show: false, title: 'Farabi Servis Takip', icon: path.join(__dirname, 'simge.png'), backgroundColor: '#ffffff', webPreferences: webAyarlari() });
   pencere.once('ready-to-show', () => { pencere.maximize(); pencere.show(); });
   pencere.on('closed', () => { pencere = null; });
+  pencere.on('page-title-updated', e => e.preventDefault());
+  pencere.on('focus', () => { if (ayarlar.otoGuncelleme && OTO_DENETIM && sonDenetim && Date.now() - sonDenetim > DENETIM_ARALIGI) guncellemeDenetle(false); });
+  basligiYaz();
   pencere.loadURL(PORTAL);
 }
 
@@ -214,7 +251,10 @@ app.whenReady().then(async () => {
   guvenlikKur();
   menuKur();
   pencereAc();
-  if (ayarlar.otoGuncelleme && !TEST_ADRESI) setTimeout(() => guncellemeDenetle(false), 5000);
+  if (OTO_DENETIM) {
+    setTimeout(() => { if (ayarlar.otoGuncelleme) guncellemeDenetle(false); }, 5000);
+    setInterval(() => { if (ayarlar.otoGuncelleme) guncellemeDenetle(false); }, DENETIM_ARALIGI);
+  }
 });
 
 let kapaniyor = false;
