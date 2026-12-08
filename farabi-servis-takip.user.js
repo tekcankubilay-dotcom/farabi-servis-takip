@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.5.3
+// @version      1.5.4
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
 // @match        https://farabidoktor.ktu.edu.tr/*
-// @require      https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js
-// @require      https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js
+// @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.min.js#sha256=1fc294eefda602e591a06c1d5af361cae23756b5a334fc2421d5f9accce038e5
+// @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.worker.min.js#sha256=99732130603cd4980f009a29a38a86373b43ffb9ae22c35ec85440f311ceddfc
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
@@ -23,7 +23,8 @@
  * GÜVENLİK
  * - Yalnızca farabidoktor.ktu.edu.tr'ye, sizin açık oturumunuzla istek atar.
  * - Okunan veriler sadece bu Chrome profilindeki Tampermonkey deposunda durur.
- * - cdnjs'ten yalnızca pdf.js kütüphanesinin kodu yüklenir; hasta verisi gönderilmez.
+ * - pdf.js kütüphanesi bu betiğin kendi deposundan (kutuphane/) yüklenir ve parmak iziyle (sha256) doğrulanır;
+ *   dosya değiştirilmişse Tampermonkey yüklemeyi reddeder. PDF içindeki gömülü kod çalıştırılmaz (isEvalSupported: false).
  * - Bildirimlerde hasta adı yer almaz, yalnızca oda numarası ve değer.
  * - 7 gün güncellenmeyen ya da taburcu olalı 7 gün geçen hastanın verisi silinir.
  *
@@ -56,7 +57,7 @@
   const TARAMA_GUN = 3;          // her güncellemede son kaç günün raporları okunur
   const TABLO_GUN = 7;           // seyir tablosunda en fazla kaç gün
   const BEKLEME_MS = 400;
-  const K = { tema: 'tema', ozetTablo: 'ozetTablo', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar' };
+  const K = { tema: 'tema', ozetTablo: 'ozetTablo', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi' };
   // Varsayılan olarak okunmayacak rapor türleri (Ayarlar'dan değiştirilebilir)
   const VARSAYILAN_KAPALI = /EP[İI]KR[İI]Z|ONAM|ANAMNEZ|REÇETE|RECETE/i;
   // İlaç/diyet okunan raporlar: ilaç raporu, ilaç gözlem, hemşire gözlem kağıdı, bakım planı… (büyük/küçük harf fark etmez)
@@ -91,7 +92,10 @@
   const AYRINTI = /%|#|RDW|MPV|PDW|Platelekrit|MCHC?|MCV|Eritrosit|Hematokrit|NRBC|IG\b|P-LCR/i;
   const GRUP_SIRA = ['Hemogram', 'Biyokimya', 'Koagülasyon', 'Kan gazı', 'İdrar', 'Diğer'];
 
-  if (typeof pdfjsLib !== 'undefined') pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+  // PDF'ler ayrı bir worker indirilmeden, betikle birlikte yüklenen pdf.worker koduyla bu sayfada okunur.
+  // (Dışarıdan worker indirilmez; hasta PDF'i hiçbir dış adrese ait koda verilmez.)
+  if (typeof pdfjsWorker !== 'undefined' && !globalThis.pdfjsWorker) globalThis.pdfjsWorker = pdfjsWorker;
+  if (typeof pdfjsLib !== 'undefined') pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.worker.min.js';
 
   /* =================== yardımcılar =================== */
   const trDuzelt = s => String(s ?? '').replace(/Ý/g, 'İ').replace(/ý/g, 'ı').replace(/Þ/g, 'Ş').replace(/þ/g, 'ş').replace(/Ð/g, 'Ğ').replace(/ð/g, 'ğ');
@@ -266,6 +270,7 @@
     oturum: 'Portal oturumu kapanmış; yeniden giriş yapılmalı',
   };
   let sorunlar = {};
+
   const sorunEkle = (tur, ayrinti) => { const x = sorunlar[tur] = sorunlar[tur] || { n: 0, ornek: [] }; x.n++; if (ayrinti && x.ornek.length < 3 && !x.ornek.includes(ayrinti)) x.ornek.push(ayrinti); };
   function sorunKaydet(toplamHasta) { gmSet(K.sorun, { t: Date.now(), toplamHasta, labOkunan: S.labOkunan || 0, liste: sorunlar }); S.labOkunan = 0; }
 
@@ -307,8 +312,10 @@
     });
   }
   async function pdfSatirlar(bytes) {
-    const doc = await pdfjsLib.getDocument({ data: bytes }).promise;
+    // isEvalSupported: false → pdf.js'in yazı tipi kodunu eval ile çalıştırması kapalı (CVE-2024-4367: hazırlanmış bir PDF'in kod çalıştırması)
+    const doc = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false }).promise;
     const sayfalar = [];
+    try {
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
       const items = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: trDuzelt(i.str.trim()), x: i.transform[4], y: i.transform[5] }));
@@ -318,6 +325,7 @@
       satirlar.forEach(s => s.items.sort((a, b) => a.x - b.x));
       sayfalar.push(satirlar);
     }
+    } finally { try { doc.destroy(); } catch (e) { /* bellek temizliği */ } }
     return sayfalar;
   }
   const satirMetin = s => s.items.map(i => i.s).join(' ');
@@ -1313,6 +1321,7 @@
     v.querySelector('#ht-yeniden').onclick = async e => {
       const lh = listedekiHastalar().find(x => x.id === h.id);
       if (!lh) { e.target.textContent = 'Hasta listede yok'; return; }
+      if (S.calisiyor || !(await kilitAl())) { e.target.textContent = 'Başka sekmede güncelleme sürüyor'; return; }
       const x = hastaAl(h.id);
       const sinir = Date.now() - TARAMA_GUN * 864e5;
       for (const [k, r] of Object.entries(x.raporlar || {})) if ((r.tarih || 0) >= sinir - 864e5) delete x.raporlar[k];
@@ -1320,7 +1329,7 @@
       S.calisiyor = true; e.target.disabled = true; e.target.textContent = 'Okunuyor…'; cizDurum();
       sorunlar = {}; S.log = [`${new Date().toLocaleString('tr-TR')} · tek hasta yeniden okundu`];
       try { await hastaGuncelle(lh, m => S.log.push(m)); } catch (err) { S.log.push(`${lh.oda || '—'}: ${err.message}`); }
-      sorunKaydet(1); S.calisiyor = false; fabGuncelle(); ciz();
+      finally { sorunKaydet(1); S.calisiyor = false; kilitBirak(); fabGuncelle(); ciz(); }
     };
     v.querySelector('#ht-op').onchange = e => { const x = hastaAl(h.id); x.op = e.target.value || null; x.opElle = !!e.target.value; if (!x.op) { const son = (x.ameliyatlar || []).filter(a => a.tarih).at(-1); x.op = son ? son.tarih : null; } hastaYaz(x); ciz(); };
     const oto = v.querySelector('#ht-oto-op'); if (oto) oto.onclick = e => { e.preventDefault(); const x = hastaAl(h.id); x.opElle = false; const son = (x.ameliyatlar || []).filter(a => a.tarih).at(-1); x.op = son ? son.tarih : null; hastaYaz(x); ciz(); };
@@ -1690,6 +1699,22 @@
   }
 
   /* =================== güncelleme =================== */
+  /* =================== sekmeler arası kilit =================== */
+  // Hasta listesi birden çok sekmede açıkken yalnızca bir sekme güncelleme yapar. Kilit depoda tutulur;
+  // sahibi her hastada tazeler. 3 dakika tazelenmeyen kilit (sekme kapanmış/çökmüş) geçersiz sayılır.
+  const SEKME = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const KILIT_MS = 3 * 60000;
+  const kilitSahibi = () => { const k = gmGet(K.kilit, null); return k && k.id !== SEKME && Date.now() - (k.t || 0) < KILIT_MS ? k : null; };
+  async function kilitAl() {
+    if (kilitSahibi()) return false;
+    gmSet(K.kilit, { id: SEKME, t: Date.now() });
+    await sleep(250 + Math.random() * 250);   // aynı anda başlayan iki sekmeden yalnızca biri kazansın
+    const k = gmGet(K.kilit, null);
+    return !!k && k.id === SEKME;
+  }
+  const kilitTazele = () => { const k = gmGet(K.kilit, null); if (!k || k.id === SEKME) gmSet(K.kilit, { id: SEKME, t: Date.now() }); };
+  const kilitBirak = () => { const k = gmGet(K.kilit, null); if (k && k.id === SEKME) gmDel(K.kilit); };
+  window.addEventListener('pagehide', kilitBirak);
   async function guncelle(sessiz) {
     if (S.calisiyor) return;
     if (!listeSayfasiMi()) { if (/dr_hasta_listesi/.test(location.pathname)) { sorunlar = {}; sorunEkle('liste'); sorunKaydet(0); if (app) ciz(); } return; }
@@ -1699,21 +1724,33 @@
     const takip = takipListesi();
     const secili = liste.filter(h => takip.has(h.id));
     if (!secili.length) { if (!sessiz) { S.gorunum = 'sec'; ciz(); } return; }
-    const onceKritik = new Set(gmGet(K.bildirilen, []));
-    S.calisiyor = true; S.log = [`${new Date().toLocaleString('tr-TR')} · ${secili.length} hasta`];
-    let i = 0, toplam = 0;
-    for (const h of secili) {
-      i++; S.ilerleme = `${i}/${secili.length} hasta okunuyor`; S.oran = (i - 1) / secili.length; if (app) cizDurum();
-      try { const n = await hastaGuncelle(h, m => S.log.push(m)); toplam += n; }
-      catch (e) { S.log.push(`${h.oda || '—'}: rapor listesi alınamadı (${e.message})`); if (e.sorun === 'oturum') { sorunEkle('oturum'); break; } }
-      await sleep(BEKLEME_MS);
+    S.calisiyor = true; if (app) cizDurum();
+    if (!(await kilitAl())) {
+      S.calisiyor = false;
+      S.log = [`${new Date().toLocaleString('tr-TR')} · başka bir sekme şu anda güncelliyor; bu sekme beklemede. Bitince sonuçlar burada da görünür.`];
+      if (app) ciz();
+      return;
     }
-    S.log.push(`Bitti · ${toplam} yeni rapor okundu`);
-    sorunKaydet(secili.length);
-    S.calisiyor = false; gmSet(K.sonGun, Date.now());
-    bildirimGonder(onceKritik, sessiz);
-    fabGuncelle();
-    if (app) ciz();
+    const onceKritik = new Set(gmGet(K.bildirilen, []));
+    S.log = [`${new Date().toLocaleString('tr-TR')} · ${secili.length} hasta`];
+    let i = 0, toplam = 0;
+    try {
+      for (const h of secili) {
+        i++; S.ilerleme = `${i}/${secili.length} hasta okunuyor`; S.oran = (i - 1) / secili.length; if (app) cizDurum();
+        kilitTazele();
+        try { const n = await hastaGuncelle(h, m => S.log.push(m)); toplam += n; }
+        catch (e) { S.log.push(`${h.oda || '—'}: rapor listesi alınamadı (${e.message})`); if (e.sorun === 'oturum') { sorunEkle('oturum'); break; } }
+        await sleep(BEKLEME_MS);
+      }
+      S.log.push(`Bitti · ${toplam} yeni rapor okundu`);
+      sorunKaydet(secili.length);
+      gmSet(K.sonGun, Date.now());
+      bildirimGonder(onceKritik, sessiz);
+    } finally {
+      S.calisiyor = false; kilitBirak();
+      fabGuncelle();
+      if (app) ciz();
+    }
   }
   // Bildirim: yalnızca bir önceki kontrolde olmayan bulgular, hasta adı olmadan (oda + değer)
   function bulgular(h, duzey) {

@@ -4,6 +4,7 @@ Farabi doktor portalında (farabidoktor.ktu.edu.tr) seçtiğiniz yatan hastalar�
 
 - Okunan hasta verileri yalnızca kullandığınız tarayıcının Tampermonkey deposunda durur, hiçbir sunucuya gönderilmez.
 - Bu depoda hasta verisi yoktur; yalnızca betiğin kodu ve sahte verili testler bulunur.
+- PDF okuma kütüphanesi (pdf.js 2.16.105, npm `pdfjs-dist` paketinden değiştirilmeden alındı) `kutuphane/` klasöründedir. Betik bu dosyaları sha256 parmak iziyle yükler; dosya değişirse Tampermonkey yüklemeyi reddeder. Kütüphane güncellenirse betikteki `@require` satırlarındaki parmak izleri de güncellenmelidir.
 
 ## Kurulum (her cihazda bir kez)
 
@@ -19,3 +20,5 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 `node testler/tmtest.js farabi-servis-takip.user.js` — laboratuvar raporu okuma kurallarını örnek tablo düzenleriyle sınar.
 
 `node testler/dvttest.js farabi-servis-takip.user.js` — hastanın ilaçlarında antikoagülan ve antiplatelet adlarının (Clexane, Enox, Oksapar, Ecopirin, Plavix…) bulunmasını sınar.
+
+`node testler/kilittest.js farabi-servis-takip.user.js` — hasta listesi iki sekmede açıkken yalnızca bir sekmenin güncelleme yapmasını sınar.
