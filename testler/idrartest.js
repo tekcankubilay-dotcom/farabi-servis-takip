@@ -43,5 +43,9 @@ ok('G Düz hemogram raporu Hemogram kalır', L.testGrubu({ad:'Lökosit',ham:'6.1
 // H: periferik yayma (kan) idrar sayılmaz
 ok('H Periferik yayma mikroskopi bölümü idrar sayılmaz', L.testGrubu({ad:'Lökosit',ham:'7.2',birim:'',bolum:'Periferik Yayma Mikroskopisi'},{baslik:'Hematoloji'})!=='İdrar');
 
+// I: özet kutusundaki WBC yalnız Hemogram grubundan gelir
+({seri}=wbc([{baslik:'Hemogram',testler:[{ad:'Lökosit',v:6.5,ham:'6.5',birim:'10^3/µL',ref:'',onceki:[]}]},{baslik:'Tam İdrar Tetkiki',testler:[{ad:'Lökosit',v:25,ham:'25',birim:'Leu/µL',ref:'',onceki:[]}]}]));
+ok('I Özet WBC yalnız hemogramdan (6,5), grubu Hemogram', sonWbc(seri)===6.5 && seri.every(x=>x.grup==='Hemogram'), JSON.stringify(seri.map(x=>[x.v,x.grup])));
+ok('I WBC tanımı yalnız Hemogram grubunu kabul eder', L.ANAHTAR.find(a=>a.k==='WBC').yalniz==='Hemogram');
 let bad=0; for(const r of res){ if(!r.ok) bad++; console.log(r.ok?'PASS':'FAIL', r.ad, r.ok?'':'→ '+r.det); }
 console.log(`idrar ${res.length-bad}/${res.length}`); process.exitCode=bad?1:0;

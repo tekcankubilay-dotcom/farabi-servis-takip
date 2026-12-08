@@ -73,7 +73,7 @@
 
   // Özet tablosunda ve uyarılarda kullanılan anahtar testler. krit: [alt, üst] kritik sınır
   const ANAHTAR = [
-    { k: 'WBC', re: /^(Lökosit|Lokosit|WBC)$/i, haric: ['Kan gazı', 'İdrar'], krit: [2, 30] },
+    { k: 'WBC', re: /^(Lökosit|Lokosit|WBC)$/i, haric: ['Kan gazı', 'İdrar'], yalniz: 'Hemogram', krit: [2, 30] },   // yalnız hemogramdaki WBC
     { k: 'Hb', re: /^(Hemoglobin|HGB|Hb)$/i, haric: ['Kan gazı', 'İdrar'], krit: [7, null] },
     { k: 'PLT', re: /^(Trombosit|PLT)$/i, haric: ['Kan gazı', 'İdrar'], krit: [50, null] },
     { k: 'CRP', re: /CRP|^c[- ]?reaktif/i, krit: [null, null] },
@@ -567,7 +567,7 @@
   // Anahtar test için gün → değer dizisi (grup önceliği ile)
   function anahtarSeri(tablo, k) {
     const def = ANAHTAR.find(a => a.k === k);
-    const adaylar = [...tablo.values()].filter(e => anahtarEslesir(def, e.ad) && !(def.haric || []).includes(e.grup));
+    const adaylar = [...tablo.values()].filter(e => anahtarEslesir(def, e.ad) && !(def.haric || []).includes(e.grup) && (!def.yalniz || e.grup === def.yalniz));
     adaylar.sort((a, b) => (b.grup === 'Hemogram') - (a.grup === 'Hemogram'));
     adaylar.sort((a, b) => (a.grup === 'Kan gazı') - (b.grup === 'Kan gazı'));
     const gazsiz = adaylar.filter(e => e.grup !== 'Kan gazı');
@@ -1498,7 +1498,7 @@
         // Bu rapordan okunan anahtar değerler (Hb, WBC, PLT, CRP, Kre, K)
         const gsay = {}; r.testler.forEach(t => { const g = testGrubu(t, r); gsay[g] = (gsay[g] || 0) + 1; });
         const grup = Object.entries(gsay).map(([g, n]) => `${g} ${n}`).join(', ');
-        const anahtar = ['Hb', 'WBC', 'PLT', 'CRP', 'Kre', 'K'].map(kk => { const d = ANAHTAR.find(a => a.k === kk); const t = r.testler.find(t => d.re.test(t.ad) && !(d.haric || []).includes(testGrubu(t, r))); return t ? `${kk} ${fmt(t.v)}` : null; }).filter(Boolean);
+        const anahtar = ['Hb', 'WBC', 'PLT', 'CRP', 'Kre', 'K'].map(kk => { const d = ANAHTAR.find(a => a.k === kk); const t = r.testler.find(t => { const g = testGrubu(t, r); return d.re.test(t.ad) && !(d.haric || []).includes(g) && (!d.yalniz || g === d.yalniz); }); return t ? `${kk} ${fmt(t.v)}` : null; }).filter(Boolean);
         durum = `okundu · ${r.testler.length} test · <span class="q">grup: ${esc(grup)}</span>${anahtar.length ? `<br><b>${esc(anahtar.join(' · '))}</b>` : ''}${onizleme(r.testler.map(t => `${t.ad} | ${t.v ?? t.ham} ${t.bayrak} | ${t.birim} | ${t.ref}`).join('\n'))}`;
       }
       else if (raporSinifi(r) === 'ilac') { const c = ilacRaporuCoz(r); durum = `okundu · ${gozlemFormuMu(r.tur, r.baslik) ? 'gözlem formu' : 'ilaç/diyet'} · <span class="q">${c.ab.size} antibiyotik${(r.metin || '').replace(/\s/g, '').length < 80 ? ' · <b>metin neredeyse boş, taranmış (resim) belge olabilir</b>' : ''}${c.diyet.length ? ', ' + esc(c.diyet.join(' / ')) : ', rejim yok'}</span>${onizleme(r.metin)}`; }
