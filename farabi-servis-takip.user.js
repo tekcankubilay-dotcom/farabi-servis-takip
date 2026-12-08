@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.6.0
+// @version      1.6.1
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Hiçbir veriyi dışarı göndermez.
@@ -189,14 +189,36 @@
   function baslikGrubu(metin) {
     metin = adKucuk(metin);   // "İDRAR", "KAN GAZI" gibi büyük harfli başlıklar için
     if (/gaz/i.test(metin)) return 'Kan gazı';
-    if (/idrar/i.test(metin)) return 'İdrar';
+    if (IDRAR_BASLIK.test(metin) && !/yayma|periferik/.test(metin)) return 'İdrar';
     if (/hemogram|tam kan|CBC|hematoloj|kan say/i.test(metin)) return 'Hemogram';
     if (/koag/i.test(metin)) return 'Koagülasyon';
     if (/biyok|kimya/i.test(metin)) return 'Biyokimya';
     return '';
   }
+  // İdrar tetkiki (TİT, strip, mikroskopi) testleri: "Lökosit", "Eritrosit", "pH" gibi adlar kandakilerle aynı
+  // olduğundan bölüm başlığı, rapor başlığı, birim ve sonuç biçimine bakılır. Kan birimi (10^3/µL…) kesin olarak kandır.
+  const IDRAR_BASLIK = /idrar|[iü]rin|urin|\btit\b|mikrosko|sediment|strip|dipstik/;
+  const IDRAR_ADI = /esteraz|nitrit|dansite|densite|özgül ağırlık|[üu]robilinojen|silendir|kristal|epitel|maya|bakteri|mukus|idrar|spot|\btit\b/;
+  const IDRAR_BIRIM = /hpf|lpf|büyük büyütme|küçük büyütme|\bbb[as]?\b|\bkb[as]?\b|\/\s*alan|her alanda|leu\s*\/|ery\s*\/|hücre\s*\/\s*[µu]l/;
+  const IDRAR_SONUC = /^\d+\s*-\s*\d+$|^\++$|^\(?\s*[+-]\s*\)?$|^(negatif|pozitif|eser|bol|seyrek|nadir|dolu|yok|var)\b/;
+  const KAN_BIRIM = /10\s*\^?\s*[39]|10[³⁹]|x\s*10|\bk\s*\/\s*[µu]l|\/\s*nl\b|g\s*\/\s*dl|\bfl\b|\bpg\b|mmhg/;
+  const KAN_OZEL = /^(trombosit|plt|mcv|mch|rdw|mpv|pdw|platelekrit|hematokrit|hct|nötrofil|notrofil|lenfosit|monosit|eozinofil|bazofil|nrbc|p-lcr|pco2|po2|hco3|so2|be\b|ctco2|laktat|clac)/;
+  const IKIZ_TEST = /^(lökosit|lokosit|wbc|eritrosit|rbc|hemoglobin|hgb|kan|ph|protein|glukoz|bilirubin|kreatinin|sodyum|potasyum|klor)/;
+  function idrarTestiMi(t, r) {
+    const adK = adKucuk(t.ad), birim = adKucuk(t.birim), ham = adKucuk(t.ham);
+    if (KAN_OZEL.test(adK) || KAN_BIRIM.test(birim)) return false;
+    if (IDRAR_ADI.test(adK) || IDRAR_BIRIM.test(birim)) return true;
+    const bolumK = adKucuk(t.bolum);
+    if (bolumK && IDRAR_BASLIK.test(bolumK) && !/yayma|periferik/.test(bolumK)) return true;
+    // Lökosit/eritrosit "5-10", "++", "Negatif" biçiminde yazılmışsa idrardır (kanda sayı gelir)
+    if (/^(lökosit|lokosit|wbc|eritrosit|rbc|hemoglobin|kan)\b/.test(adK) && IDRAR_SONUC.test(ham)) return true;
+    // Bölüm başlığı kan bölümü diyorsa ya da rapor idrar raporu değilse idrar sayılmaz
+    if (bolumK && baslikGrubu(t.bolum) && baslikGrubu(t.bolum) !== 'İdrar') return false;
+    return IDRAR_BASLIK.test(adKucuk(`${r?.baslik || ''} ${r?.tur || ''}`)) && !/hemogram|tam kan|kan say|biyok|kimya|gaz|koag/.test(adKucuk(`${r?.baslik || ''} ${r?.tur || ''}`)) && IKIZ_TEST.test(adK);
+  }
   function testGrubu(t, r) {
     const ad = trDuzelt(t.ad), adK = adKucuk(t.ad);
+    if (idrarTestiMi(t, r)) return 'İdrar';
     const bg = t.bolum ? baslikGrubu(trDuzelt(t.bolum)) : '';
     // Adı kesin olan testler bölüm başlığından önce gelir: aynı PDF'te kan gazı bölümünden sonra
     // başlıksız bir hemogram bölümü gelebiliyor (gerçek raporda görüldü).
@@ -344,7 +366,7 @@
     if (sonuc == null) return null;
     return { ad: adHucre.x, sonuc, birim: bul(/^Birim/i), ref: bul(/Referans|Aral[ıi]k|Normal/i), altY: Math.min(...satirlar.filter(x => Math.abs(x.y - s.y) <= 8).map(x => x.y)) };
   }
-  const BOLUM_RE = /^(Biyokimya|Klinik Biyokimya|Hemogram|Hematoloji|Tam Kan|Kan Gaz|Koag|İdrar|Hormon|Seroloji|Tümör|İmmünoloji|Immunoloji|Vitamin|Kardiyak|Elektrolit|Acil Biyokimya)/i;
+  const BOLUM_RE = /^(Tam [İI]drar|[İI]drar|T[İI]T\b|Mikroskob|Mikroskop|Sediment|Strip|[ÜU]rinaliz|Biyokimya|Klinik Biyokimya|Hemogram|Hematoloji|Tam Kan|Kan Gaz|Koag|İdrar|Hormon|Seroloji|Tümör|İmmünoloji|Immunoloji|Vitamin|Kardiyak|Elektrolit|Acil Biyokimya)/i;
   function labAyristir(sayfalar) {
     const testler = [];
     let bolum = '';
@@ -410,7 +432,7 @@
     const zm = metin.match(/Numune Alma Zaman\S*\s*:?\s*(\d{2}\.\d{2}\.\d{4})\s*(\d{2}):(\d{2})/i) || metin.match(/Numune Kabul Zaman\S*\s*:?\s*(\d{2}\.\d{2}\.\d{4})\s*(\d{2}):(\d{2})/i) || metin.match(/(?:Rapor|Onay)\s*Zaman\S*\s*:?\s*(\d{2}\.\d{2}\.\d{4})\s*(\d{2}):(\d{2})/i);
     let zaman = kart.tarih?.getTime() || null;
     if (zm) { const d = trTarih(zm[1]); d.setHours(+zm[2], +zm[3]); zaman = d.getTime(); }
-    const r = { surum: 2, url: kart.yol, saatVar: !!zm, no: kart.raporNo, tur: kart.tur, baslik: kart.baslik, sablon: kart.sablon, tarih: kart.tarih?.getTime() || null, zaman, pacs: kart.pacs, okunma: Date.now() };
+    const r = { surum: 3, url: kart.yol, saatVar: !!zm, no: kart.raporNo, tur: kart.tur, baslik: kart.baslik, sablon: kart.sablon, tarih: kart.tarih?.getTime() || null, zaman, pacs: kart.pacs, okunma: Date.now() };
     const testler = ilacRaporuMu(kart.tur, kart.baslik) ? [] : labAyristir(sayfalar);
     if (testler.length) r.testler = testler; else r.metin = metin;
     return r;
@@ -453,6 +475,7 @@
     const eski = h.raporlar[kartAnahtar(k)] || (k.raporNo && h.raporlar[k.raporNo] && h.raporlar[k.raporNo].tur === k.tur && h.raporlar[k.raporNo].baslik === k.baslik ? h.raporlar[k.raporNo] : null);
     if (!eski) return true;
     if (eski.testler && !eski.surum) return true;   // 0.7.0 ve öncesi: numune saati okunamamış olabilir
+    if (eski.testler && eski.surum < 3 && eski.testler.some(t => /^(lökosit|lokosit|eritrosit)/.test(adKucuk(t.ad)))) return true;   // 1.6.0 ve öncesi: "Tam İdrar" bölüm başlığı tanınmıyordu
     if (eski.testler && !eski.metin && ilacRaporuMu(k.tur, k.baslik)) return true;   // 1.4.1 ve öncesi: gözlem formu yanlışlıkla tablo diye okunmuş
     const gecen = Date.now() - (eski.okunma || 0);
     if (k.tarih && gunFarki(Date.now(), k.tarih.getTime()) <= 1) return gecen > YENIDEN_OKU_DK * 60000;
