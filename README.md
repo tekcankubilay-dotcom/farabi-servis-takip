@@ -21,4 +21,6 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 
 `node testler/dvttest.js farabi-servis-takip.user.js` — hastanın ilaçlarında antikoagülan ve antiplatelet adlarının (Clexane, Enox, Oksapar, Ecopirin, Plavix…) bulunmasını sınar.
 
+`node testler/idrartest.js farabi-servis-takip.user.js` — kandaki lökositin (WBC) tam idrar tetkikindeki lökositle (5-10 /HPF, ++, Negatif) karışmadığını sentetik rapor düzenleriyle sınar.
+
 `node testler/kilittest.js farabi-servis-takip.user.js` — hasta listesi iki sekmede açıkken yalnızca bir sekmenin güncelleme yapmasını sınar.
