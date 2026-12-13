@@ -24,3 +24,5 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 `node testler/idrartest.js farabi-servis-takip.user.js` — kandaki lökositin (WBC) tam idrar tetkikindeki lökositle (5-10 /HPF, ++, Negatif) karışmadığını sentetik rapor düzenleriyle sınar.
 
 `node testler/kilittest.js farabi-servis-takip.user.js` — hasta listesi iki sekmede açıkken yalnızca bir sekmenin güncelleme yapmasını sınar.
+
+`node testler/konstest.js farabi-servis-takip.user.js` — servise gelen konsültasyon isteklerinin sahte portal sayfalarından okunmasını, sekme/rozet/bildirim davranışını sınar (Playwright, Chromium).
