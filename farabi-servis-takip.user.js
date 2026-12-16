@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.7.0
+// @version      1.8.0
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Servisinize gelen konsültasyon isteklerini listeler. Hiçbir veriyi dışarı göndermez.
@@ -33,6 +33,10 @@
  *   → /doktor_rapor_goruntule_modal/<anahtar>   (hastanın rapor kartları, [data-tur])
  *   → /view_report/<rapor anahtarı>             (pdf.js görüntüleyici)
  *   → /api/stream_pdf_proxy/<...>?t=<...>        (PDF)
+ *
+ * ARAŞTIRMA TABLOSU (Fournier veri toplama Excel'i; dosya bu bilgisayarda açılır ve kaydedilir, dışarı gönderilmez)
+ *   POST /api/hasta_ara {dosya_no}  → encrypted_hkno → /doktor_rapor_goruntule_modal/<encrypted_hkno>
+ *   (yatışın raporları, anahtardaki protokol numarasıyla ya da epikrizdeki Dosyano-Protokol satırıyla seçilir)
  *
  * GELEN KONSÜLTASYONLAR (yalnız okunur; "Kabul Et" gibi hiçbir işlem yapılmaz)
  *   /doktor_konsultasyon_bolum_sec            (servis kartları → a[href^="/dr_konsultasyon_listesi/"])
@@ -134,7 +138,8 @@
       const b64 = token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
       const s = JSON.parse(decodeURIComponent(escape(atob(b64 + '==='.slice((b64.length + 3) % 4)))));
       const p = String(s).split('/');
-      return { raporNo: p[0] || '', sablon: p.find(x => /\.rep$/i.test(x)) || '' };
+      // belge: anahtarın çözülmüş hali; yeni raporlarda ve ameliyat notlarında yatışın protokol numarasını (Y…) içerir
+      return { raporNo: p[0] || '', sablon: p.find(x => /\.rep$/i.test(x)) || '', belge: String(s) };
     } catch (e) { return {}; }
   }
   const tazeUrl = url => url + (url.includes('?') ? '&' : '?') + '_ht=' + Date.now();
@@ -428,7 +433,7 @@
     // en az bir sayısal sonuç ya da birkaç metin sonuç yoksa tablo sayma
     return testler.some(t => t.v != null) || testler.length >= 2 ? testler : [];
   }
-  async function raporOku(kart) {
+  async function raporOku(kart, metinDe) {
     if (typeof pdfjsLib === 'undefined') { const e = new Error('pdf.js yok'); e.sorun = 'pdfjs'; throw e; }
     const bytes = await getBytes(await pdfAdresiBul(kart.url));
     let sayfalar;
@@ -440,6 +445,7 @@
     const r = { surum: 3, url: kart.yol, saatVar: !!zm, no: kart.raporNo, tur: kart.tur, baslik: kart.baslik, sablon: kart.sablon, tarih: kart.tarih?.getTime() || null, zaman, pacs: kart.pacs, okunma: Date.now() };
     const testler = ilacRaporuMu(kart.tur, kart.baslik) ? [] : labAyristir(sayfalar);
     if (testler.length) r.testler = testler; else r.metin = metin;
+    if (metinDe) r.metin = metin;   // araştırma tablosu: tablo bulunsa da metin gerekir (epikriz)
     return r;
   }
 
@@ -1326,7 +1332,7 @@
     app.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.g === S.gorunum));
     cizDurum(); cizListe();
     const v = app.querySelector('#ht-view');
-    ({ ozet: cizOzet, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi, kons: cizGelenKons })[S.gorunum](v);
+    ({ ozet: cizOzet, hasta: cizHasta, sec: cizSecim, ayar: cizAyar, excel: excelPenceresi, kons: cizGelenKons, fournier: fournierPenceresi })[S.gorunum](v);
     sekmeRozeti();
     const bant = sorunBandi();
     if (bant) { v.insertAdjacentHTML('afterbegin', bant); v.querySelector('#ht-sorun-kapat').onclick = () => { S.sorunGizle = gmGet(K.sorun).t; ciz(); }; }
@@ -1772,7 +1778,7 @@
     function zip(dosyalar) {
       const parcalar = [], merkez = []; let ofs = 0;
       for (const [ad, icerik] of dosyalar) {
-        const adB = enc.encode(ad), veri = enc.encode(icerik), crc = crc32(veri);
+        const adB = enc.encode(ad), veri = typeof icerik === 'string' ? enc.encode(icerik) : icerik, crc = crc32(veri);
         const yerel = new DataView(new ArrayBuffer(30));
         yerel.setUint32(0, 0x04034b50, true); yerel.setUint16(4, 20, true); yerel.setUint16(6, 0x0800, true); yerel.setUint16(8, 0, true); yerel.setUint16(12, 33, true);
         yerel.setUint32(14, crc, true); yerel.setUint32(18, veri.length, true); yerel.setUint32(22, veri.length, true); yerel.setUint16(26, adB.length, true);
@@ -1812,7 +1818,7 @@
       sayfalar.forEach((s, i) => d.push([`xl/worksheets/sheet${i + 1}.xml`, sayfa(s.satirlar, s.genislik)]));
       return zip(d);
     }
-    return { kitap };
+    return { kitap, zip, sayfa };
   })();
 
   /* =================== Excel'e aktarma =================== */
@@ -1895,7 +1901,9 @@
         <label class="row" style="padding:3px 0">Son <select id="ht-x-gun"><option value="3">3 gün</option><option value="7" selected>7 gün</option></select> içindeki sonuçlar</label>
         <label class="row" style="padding:3px 0"><input type="checkbox" id="ht-x-ayr"> Hemogram ve kan gazının tüm ayrıntı parametreleri</label>
         <p class="mu" style="margin:8px 0 0">Sayfalar: Özet (hasta başına bir satır), Laboratuvar (her ölçüm bir satır, filtrelenebilir), Seyir (test × gün), varsa Mikrobiyoloji, Radyoloji ve Konsültasyon. Referans dışı değerler turuncu ve mavi, kritik değerler kırmızı.</p></div></div>
-      <p class="row"><button class="btn p" id="ht-x-indir">Excel dosyasını indir</button><button class="btn" id="ht-x-iptal">Vazgeç</button><span class="mu" id="ht-x-msg"></span></p>`;
+      <p class="row"><button class="btn p" id="ht-x-indir">Excel dosyasını indir</button><button class="btn" id="ht-x-iptal">Vazgeç</button><span class="mu" id="ht-x-msg"></span></p>
+      <div class="card"><h2>Araştırma tablosu</h2><div style="padding:10px 14px"><p class="mu" style="margin:0 0 8px">Fournier veri toplama Excel'ini dosya ve protokol numaralarıyla Farabi'den doldurur.</p><button class="btn" id="ht-x-fg">Araştırma tablosu doldur (Fournier)</button></div></div>`;
+    v.querySelector('#ht-x-fg').onclick = () => { S.gorunum = 'fournier'; S.secili = null; ciz(); };
     const sec = v2 => v.querySelectorAll('input[data-x]').forEach(c => c.checked = v2);
     v.querySelector('#ht-x-hepsi').onclick = e => { e.preventDefault(); sec(true); };
     v.querySelector('#ht-x-hic').onclick = e => { e.preventDefault(); sec(false); };
@@ -1910,6 +1918,547 @@
       } catch (err) { v.querySelector('#ht-x-msg').textContent = 'Dosya oluşturulamadı: ' + err.message; }
     };
   }
+
+  /* =================== Fournier veri toplama tablosu (araştırma Excel'ini doldurma) =================== */
+  // Seçilen veri toplama Excel'i bu bilgisayarda açılır. Her satırın dosya ve indeks protokol numarasıyla Farabi'deki
+  // epikriz, ameliyat notları, laboratuvar ve gözlem kağıdı okunur; yalnız BOŞ hücreler doldurulur, doldurulmuş kopya
+  // İndirilenler'e kaydedilir. Hiçbir veri dışarı gönderilmez, ek adres yok. Okunamayan ya da emin olunamayan değer boş
+  // bırakılır ve "Betik notları" sayfasında nedeni yazılır; tahmin yazılmaz.
+  //   hasta: POST /api/hasta_ara {dosya_no} → encrypted_hkno → /doktor_rapor_goruntule_modal/<encrypted_hkno>
+  //   yatış: rapor anahtarındaki protokol numarası (Y…) ya da epikrizdeki "Dosyano-Protokol" satırı
+  const FG_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const FG_R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const FG_NOT_SAYFA = 'Betik notları';
+  // Excel'deki 2. satır başlığı → alan. Sütunlar harfle değil başlıkla bulunur (sütun eklense de kaymaz).
+  const FG_GIRDI = { 'Çalışma no': 'no', 'Karar (Dahil/Dışla)': 'karar', 'Dosya no': 'dosya', 'İndeks protokol no': 'protokol', 'İndeks tarihi (ilk debridman)': 'indeks' };
+  const FG_ALAN = {
+    'Yaş (yıl)': 'yas', 'Cinsiyet': 'cins', 'Hastane içi ölüm': 'olum', 'Kaynak': 'kaynak', 'Dış merkezden sevk': 'sevk', 'Başvuru–ilk debridman (saat)': 'basvuru',
+    'Yatış süresi (gün)': 'yatisGun', 'YBÜ yatışı': 'ybu', 'YBÜ süresi (gün)': 'ybuGun', '30 günde ölüm': 'olum30', 'Yayılım (klinik)': 'yayilim', 'Debridman sayısı': 'debSay',
+    'Fekal diversiyon': 'div', 'Diversiyon günü (ilk debridmana göre)': 'divGun', 'Radyolojik yayılım (BT/MR)': 'radyo', 'Ateş (°C)': 'ates', 'Nabız (/dk)': 'nabiz',
+    'Solunum sayısı (/dk)': 'ss', 'Sistolik KB (mmHg)': 'skb', 'Ortalama arter basıncı (mmHg)': 'oab', 'GKS (3–15)': 'gks', 'Vazopressör': 'vazo', 'Mekanik ventilasyon': 'mv',
+    'İdrar (mL/gün)': 'idrar', 'Boy (cm)': 'boy', 'Kilo (kg)': 'kilo', 'PaO₂/FiO₂': 'pf', 'Laktat (mmol/L)': 'laktat', 'Na (mmol/L)': 'na', 'K (mmol/L)': 'k',
+    'Kreatinin (mg/dL)': 'kre', 'Akut böbrek yetmezliği': 'aby', 'HCO₃ (mmol/L)': 'hco3', 'Hct (%)': 'hct', 'Lökosit (×10³/µL)': 'wbc', 'Hb (g/dL)': 'hb',
+    'Nötrofil (×10³/µL)': 'neu', 'Lenfosit (×10³/µL)': 'lym', 'Lenfosit (%)': 'lymp', 'Trombosit (×10³/µL)': 'plt', 'Albümin (g/dL)': 'alb',
+    'Total kolesterol (mg/dL)': 'kol', 'Total bilirubin (mg/dL)': 'tbil', 'Ek hastalıklara bakıldı': 'ehBakildi', 'Not': 'not',
+  };
+  // Sözlük'teki 1. öncelik alanları (bildiri bunlarsız yazılamaz); notlarda ayrıca sayılır
+  const FG_BIRINCI = ['yas', 'cins', 'olum', 'kaynak', 'yayilim', 'div', 'ates', 'nabiz', 'ss', 'na', 'k', 'kre', 'aby', 'hco3', 'hct', 'wbc', 'ehBakildi'];
+  // Ek hastalıklar (ACCI). [başlık, anahtar sözcük, ICD-10 kodu]. Yalnız "Evet" yazılır; olumsuzlanmış ("DM yok", "KOAH (-)") sayılmaz.
+  const FG_EK = [
+    ['Miyokard enfarktüsü', /miyokard enfarkt|myokard enfarkt|geçirilmiş enfarkt/, /^I2[12]|^I25\.2/],
+    ['Kalp yetmezliği', /kalp yetmezli|\bkky\b|konjestif kalp/, /^I50/],
+    ['Periferik damar hastalığı', /periferik (arter|damar)|klodikasyon|aort anevrizma|\baaa\b|periferik by-?pass/, /^I7[0-3]/],
+    ['Serebrovasküler hastalık', /serebrovask|\bsvo\b|\bsvh\b|\binme\b|\bt[iı]a\b|geçici iskemik atak|serebral infarkt/, /^I6\d|^G45/],
+    ['Demans', /demans|alzheimer/, /^F0[0-3]|^G30/],
+    ['KOAH', /\bkoah\b|\bcopd\b|kronik obstrüktif|amfizem|kronik bronşit|\bastım/, /^J4[0-7]/],
+    ['Bağ dokusu hastalığı', /\bsle\b|lupus|romatoid artrit|polimiyozit|skleroderma|bağ dokusu hastal/, /^M0[56]|^M3[2-5]/],
+    ['Peptik ülser', /peptik ülser|mide ülser|duoden(al|um) ülser/, /^K2[5-8]/],
+    ['Hafif karaciğer hastalığı', /kronik hepatit|hepatit [bc]\b|\bsiroz/, /^K7[034]|^B18/],
+    ['DM (komplikasyonsuz)', /\bdm\b|diabet|diyabet|şeker hastal/, /^E1[0-4]/],
+    ['DM (organ hasarlı)', /diyabetik (nefropati|retinopati|nöropati|ayak)|diabetik (nefropati|retinopati|nöropati|ayak)/, /^E1[0-4]\.[2-5]/],
+    ['Hemipleji', /hemipleji|parapleji|hemiparezi/, /^G8[12]/],
+    ['Orta-ağır böbrek hastalığı', /kronik böbrek|\bkby\b|\bkbh\b|diyaliz|böbrek nakli|renal transplant/, /^N18|^Z99\.2|^Z94\.0/],
+    ['Solid tümör (metastazsız)', /kanser|karsinom|malign/, /^C[0-6]\d|^C7[0-6]/],
+    ['Lösemi', /lösemi|\bkll\b|\bkml\b|\baml\b/, /^C9[1-5]/],
+    ['Lenfoma', /lenfoma|hodgkin|miyelom|myelom/, /^C8[1-5]|^C88|^C90/],
+    ['Orta-ağır karaciğer hastalığı', /portal hipertansiyon|özofagus varis|hepatik ensefalopati|dekompanse siroz/, /^I85|^K72|^K76\.6/],
+    ['Metastatik solid tümör', /metasta/, /^C7[7-9]|^C80/],
+    ['AIDS', /\baids\b|\bh[iı]v\b/, /^B2[0-4]/],
+  ];
+  const FG_OLUMSUZ = /\(\s*-\s*\)|(?:^|\s)(yok|yoktu|saptanmad|saptanmam|tariflemiyor|tanımlamıyor|bulunmuyor|negatif|reddediyor)/;
+
+  /* ---- xlsx açma / yazma ---- */
+  async function fgInflate(u8) { const s = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw')); return new Uint8Array(await new Response(s).arrayBuffer()); }
+  async function fgZipAc(buf) {
+    const u8 = new Uint8Array(buf), dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let e = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error('Bu bir Excel (.xlsx) dosyası değil');
+    const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true);
+    const dosyalar = new Map(), dec = new TextDecoder();
+    for (let k = 0; k < n; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Excel dosyası bozuk');
+      const yontem = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), ofs = dv.getUint32(p + 42, true);
+      const ad = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+      const bas = ofs + 30 + dv.getUint16(ofs + 26, true) + dv.getUint16(ofs + 28, true);
+      const ham = u8.subarray(bas, bas + csz);
+      if (!ad.endsWith('/')) dosyalar.set(ad, yontem === 0 ? ham.slice() : yontem === 8 ? await fgInflate(ham) : (() => { throw new Error('desteklenmeyen sıkıştırma'); })());
+      p += 46 + nl + xl + cl;
+    }
+    return dosyalar;
+  }
+  const fgXml = u8 => new DOMParser().parseFromString(new TextDecoder().decode(u8), 'application/xml');
+  const fgYaz = doc => { const x = new XMLSerializer().serializeToString(doc); return new TextEncoder().encode(x.startsWith('<?xml') ? x : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + x); };
+  const fgSutunNo = h => [...h].reduce((s, c) => s * 26 + c.charCodeAt(0) - 64, 0);
+  const fgSutunHarf = n => { let s = ''; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const fgHucreRef = r => { const m = String(r).match(/^([A-Z]+)(\d+)$/); return m ? { s: fgSutunNo(m[1]), r: +m[2] } : null; };
+  const fgEl = (el, ad) => [...el.getElementsByTagNameNS(FG_NS, ad)];
+  function fgSayfaYolu(dosyalar, ad) {
+    const wb = fgXml(dosyalar.get('xl/workbook.xml')), rels = fgXml(dosyalar.get('xl/_rels/workbook.xml.rels'));
+    const sayfalar = fgEl(wb, 'sheet'); const s = ad ? sayfalar.find(x => x.getAttribute('name') === ad) : null;
+    if (!s) return null;
+    const rid = s.getAttributeNS(FG_R_NS, 'id') || s.getAttribute('r:id');
+    const rel = [...rels.getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid);
+    if (!rel) return null;
+    const t = rel.getAttribute('Target');
+    return t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
+  }
+  function fgPaylasilan(dosyalar) {
+    const b = dosyalar.get('xl/sharedStrings.xml'); if (!b) return [];
+    return fgEl(fgXml(b), 'si').map(si => fgEl(si, 't').map(t => t.textContent).join(''));
+  }
+  const fgDolu = c => !!c && (fgEl(c, 'f').length > 0 || fgEl(c, 'v').some(v => v.textContent !== '') || fgEl(c, 't').some(t => t.textContent !== ''));
+  function fgDeger(c, ss) {
+    if (!c) return '';
+    const t = c.getAttribute('t'), v = fgEl(c, 'v')[0]?.textContent ?? '';
+    if (t === 's') return ss[+v] ?? '';
+    if (t === 'inlineStr') return fgEl(c, 't').map(x => x.textContent).join('');
+    if (t === 'str' || t === 'e' || t === 'b') return v;
+    return v === '' ? '' : (isFinite(+v) ? +v : v);
+  }
+  // Excel tarih seri numarası ya da "gg.aa.yyyy" → yerel gece yarısı
+  function fgTarih(v) {
+    if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
+    const m = String(v || '').match(/(\d{1,2})[./-](\d{1,2})[./-](\d{4})/); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null;
+  }
+  // Veri sayfasını okur: başlık satırı (alan adlarının bulunduğu satır), sütun haritası, hasta satırları
+  function fgTabloOku(dosyalar) {
+    const yol = fgSayfaYolu(dosyalar, 'Veri') || fgSayfaYolu(dosyalar, (fgEl(fgXml(dosyalar.get('xl/workbook.xml')), 'sheet')[0] || {}).getAttribute?.('name'));
+    if (!yol || !dosyalar.has(yol)) throw new Error('"Veri" sayfası bulunamadı');
+    const doc = fgXml(dosyalar.get(yol)), ss = fgPaylasilan(dosyalar);
+    const satirlar = new Map();
+    for (const r of fgEl(doc, 'row')) { const m = new Map(); for (const c of fgEl(r, 'c')) { const h = fgHucreRef(c.getAttribute('r')); if (h) m.set(h.s, c); } satirlar.set(+r.getAttribute('r'), { el: r, hucre: m }); }
+    const norm = s => String(s).replace(/\s+/g, ' ').trim();
+    let baslikSatir = 0, sutun = {};
+    for (const [rn, s] of [...satirlar.entries()].sort((a, b) => a[0] - b[0]).slice(0, 6)) {
+      const harita = {}; for (const [cn, c] of s.hucre) { const d = norm(fgDeger(c, ss)); if (FG_GIRDI[d]) harita[FG_GIRDI[d]] = cn; else if (FG_ALAN[d]) harita[FG_ALAN[d]] = cn; else if (FG_EK.some(e => e[0] === d)) harita['eh:' + d] = cn; }
+      if (harita.dosya && harita.protokol) { baslikSatir = rn; sutun = harita; break; }
+    }
+    if (!baslikSatir) throw new Error('Başlık satırında "Dosya no" ve "İndeks protokol no" sütunları bulunamadı');
+    const hastalar = [];
+    for (const [rn, s] of [...satirlar.entries()].sort((a, b) => a[0] - b[0])) {
+      if (rn <= baslikSatir) continue;
+      const al = k => sutun[k] ? fgDeger(s.hucre.get(sutun[k]), ss) : '';
+      const dosya = String(al('dosya')).trim(), protokol = String(al('protokol')).trim();
+      if (!dosya && !protokol) continue;
+      hastalar.push({ satir: rn, no: String(al('no')).trim(), karar: String(al('karar')).trim(), dosya, protokol, indeks: fgTarih(al('indeks')) });
+    }
+    return { yol, doc, satirlar, sutun, baslikSatir, hastalar };
+  }
+  // Boş hücreye yazar; dolu hücreye (kullanıcının girdiği değer ya da formül) dokunmaz. Hücrenin biçimi (s) korunur.
+  function fgHucreYaz(tablo, satirNo, sutunNo, deger) {
+    if (deger == null || deger === '' || (typeof deger === 'number' && !isFinite(deger))) return false;
+    const doc = tablo.doc; let s = tablo.satirlar.get(satirNo);
+    if (!s) {
+      const el = doc.createElementNS(FG_NS, 'row'); el.setAttribute('r', String(satirNo));
+      const sd = fgEl(doc, 'sheetData')[0]; const sonra = fgEl(sd, 'row').find(r => +r.getAttribute('r') > satirNo);
+      sd.insertBefore(el, sonra || null); s = { el, hucre: new Map() }; tablo.satirlar.set(satirNo, s);
+    }
+    let c = s.hucre.get(sutunNo);
+    if (fgDolu(c)) return false;
+    if (!c) {
+      c = doc.createElementNS(FG_NS, 'c'); c.setAttribute('r', fgSutunHarf(sutunNo) + satirNo);
+      const sonra = [...s.hucre.entries()].filter(([n]) => n > sutunNo).sort((a, b) => a[0] - b[0])[0];
+      s.el.insertBefore(c, sonra ? sonra[1] : null); s.hucre.set(sutunNo, c);
+    }
+    while (c.firstChild) c.removeChild(c.firstChild);
+    c.removeAttribute('t');
+    if (typeof deger === 'number') { const v = doc.createElementNS(FG_NS, 'v'); v.textContent = String(Math.round(deger * 1000) / 1000); c.appendChild(v); }
+    else { c.setAttribute('t', 'inlineStr'); const is = doc.createElementNS(FG_NS, 'is'), t = doc.createElementNS(FG_NS, 't'); t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); t.textContent = String(deger); is.appendChild(t); c.appendChild(is); }
+    return true;
+  }
+  // Notlar sayfasını ekler (varsa üzerine yazar), Excel açılırken formülleri yeniden hesaplatır, ZIP'i yeniden kurar
+  function fgKitapYaz(dosyalar, tablo, notSatirlari) {
+    const cikti = new Map(dosyalar);
+    cikti.set(tablo.yol, fgYaz(tablo.doc));
+    const wb = fgXml(cikti.get('xl/workbook.xml'));
+    const calc = fgEl(wb, 'calcPr')[0]; if (calc) calc.setAttribute('fullCalcOnLoad', '1');
+    const genislik = [8, 12, 30, 30, 34, 60, 40, 34, 80, 80, 60];
+    const xml = XLSX_MINI.sayfa(notSatirlari, genislik);
+    let yol = fgSayfaYolu(cikti, FG_NOT_SAYFA);
+    if (!yol) {
+      let i = 1; while (cikti.has(`xl/worksheets/sheet${i}.xml`)) i++;
+      yol = `xl/worksheets/sheet${i}.xml`;
+      const sheets = fgEl(wb, 'sheets')[0], id = Math.max(0, ...fgEl(wb, 'sheet').map(x => +x.getAttribute('sheetId') || 0)) + 1;
+      const el = wb.createElementNS(FG_NS, 'sheet'); el.setAttribute('name', FG_NOT_SAYFA); el.setAttribute('sheetId', String(id)); el.setAttributeNS(FG_R_NS, 'r:id', 'rIdBetikNot'); sheets.appendChild(el);
+      const rels = fgXml(cikti.get('xl/_rels/workbook.xml.rels'));
+      const rel = rels.createElementNS(rels.documentElement.namespaceURI, 'Relationship');
+      rel.setAttribute('Id', 'rIdBetikNot'); rel.setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet'); rel.setAttribute('Target', `worksheets/sheet${i}.xml`);
+      rels.documentElement.appendChild(rel); cikti.set('xl/_rels/workbook.xml.rels', fgYaz(rels));
+      const ct = fgXml(cikti.get('[Content_Types].xml'));
+      const o = ct.createElementNS(ct.documentElement.namespaceURI, 'Override'); o.setAttribute('PartName', '/' + yol); o.setAttribute('ContentType', 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml');
+      ct.documentElement.appendChild(o); cikti.set('[Content_Types].xml', fgYaz(ct));
+    }
+    cikti.set('xl/workbook.xml', fgYaz(wb));
+    // Not sayfasında biçim yok: XLSX_MINI'nin stil numaraları bu kitabın stilleriyle aynı değil, s="0" dışı kaldırılır
+    cikti.set(yol, new TextEncoder().encode(xml.replace(/ s="\d+"/g, '')));
+    cikti.delete('xl/calcChain.xml');
+    if (cikti.has('[Content_Types].xml')) { const ct = new TextDecoder().decode(cikti.get('[Content_Types].xml')); cikti.set('[Content_Types].xml', new TextEncoder().encode(ct.replace(/<Override[^>]*calcChain[^>]*\/>/, ''))); }
+    if (cikti.has('xl/_rels/workbook.xml.rels')) { const r = new TextDecoder().decode(cikti.get('xl/_rels/workbook.xml.rels')); cikti.set('xl/_rels/workbook.xml.rels', new TextEncoder().encode(r.replace(/<Relationship[^>]*calcChain[^>]*\/>/, ''))); }
+    return XLSX_MINI.zip([...cikti.entries()]);
+  }
+
+  /* ---- rapor metinlerinden değer çıkarma (saf işlevler, testler/fourniertest.js) ---- */
+  const fgT = s => { const d = trTarih(String(s || '').replace(/\//g, '.')); return d && !isNaN(d) ? d : null; };
+  const fgTek = s => String(s || '').replace(/[ \t]+/g, ' ');
+  // Epikriz bölümleri: etiketten bir sonraki bilinen etikete kadar
+  const FG_EP_ETIKET = ['Yakınması', 'Öyküsü', 'Özgeçmiş', 'Soygeçmiş', 'Tanı', 'Fizik Muayene', 'Klinik Seyir', 'Labaratuvar', 'Laboratuvar', 'Radyoloji ve Diğer Tetkikler', 'ÖNERİLER', 'Öneriler', 'ICD Tanılar', 'Adres', 'Telefon'];
+  function fgBolum(metin, etiket) {
+    const t = fgTek(metin); const re = new RegExp(`(?:^|\\n|\\s)${etiket}\\s*:`, 'g'); let m, parca = [];
+    while ((m = re.exec(t))) {
+      const bas = m.index + m[0].length; let son = t.length;
+      for (const e of FG_EP_ETIKET) { if (e === etiket) continue; const r2 = new RegExp(`(?:^|\\n|\\s)${e}\\s*:`, 'g'); r2.lastIndex = bas; const x = r2.exec(t); if (x && x.index < son) son = x.index; }
+      parca.push(t.slice(bas, son).trim());
+    }
+    return parca.join('\n').trim();
+  }
+  function fgEpikrizCoz(metin) {
+    const t = fgTek(metin);
+    const dt = re => { const m = t.match(re); return m ? fgT(m[1]) : null; };
+    const dc = t.match(/Doğum Tar\S*\s*\/?\s*Cins\S*\s*:?\s*(\d{2}[./]\d{2}[./]\d{4})\s*-\s*([EK])\b/i);
+    const cs = t.match(/Çıkış\s*Şekli\s*:?\s*([^\n:]{0,40})/i);
+    const pr = t.match(/Dosyano\s*-?\s*Protokol\s*:?\s*([A-Z]?\d{5,})?\s*([A-Z]\d{6,})?/i);
+    return {
+      yatis: dt(/(?:Yatış|Giriş|Kabul)\s*Tarihi\s*:?\s*(\d{2}[./]\d{2}[./]\d{4})/i), cikis: dt(/Çıkış\s*Tarihi\s*:?\s*(\d{2}[./]\d{2}[./]\d{4})/i),
+      dogum: dc ? fgT(dc[1]) : null, cins: dc ? (dc[2].toUpperCase() === 'K' ? 'Kadın' : 'Erkek') : '',
+      cikisSekli: cs ? cs[1].trim() : '', dosya: pr?.[1] || '', protokol: pr?.[2] || '',
+      oyku: [fgBolum(t, 'Yakınması'), fgBolum(t, 'Öyküsü'), fgBolum(t, 'Özgeçmiş')].filter(Boolean).join('\n'),
+      tani: [fgBolum(t, 'ICD Tanılar'), fgBolum(t, 'Tanı')].filter(Boolean).join('\n'),
+      fizik: fgBolum(t, 'Fizik Muayene'), seyir: fgBolum(t, 'Klinik Seyir'),
+    };
+  }
+  function fgYas(dogum, gun) { if (!dogum || !gun) return null; let y = gun.getFullYear() - dogum.getFullYear(); if (gun.getMonth() < dogum.getMonth() || (gun.getMonth() === dogum.getMonth() && gun.getDate() < dogum.getDate())) y--; return y >= 0 && y < 120 ? y : null; }
+  function fgCikisOlum(s) { const k = trKucuk(s); if (/\bex\b|exitus|ölüm|vefat|öldü/.test(k)) return 'Evet'; if (/taburcu|şifa|sifa|iyileş|sevk|kendi isteğ|tedaviyi ret|tedavi red|nakil|devir/.test(k)) return 'Hayır'; return ''; }
+  function fgAmeliyatCoz(metin) {
+    const t = fgTek(metin);
+    const ta = t.match(/Ameliyat\s*Tarihi\s*:?\s*(\d{2}[./]\d{2}[./]\d{4})(?:\s+(\d{2}[./]\d{2}[./]\d{4})\s+(\d{2}):(\d{2}))?/i);
+    let tarih = ta ? fgT(ta[1]) : null, baslama = null;
+    // 00:00 başlama saati çoğu zaman girilmemiş saattir: bilinmiyor sayılır
+    if (ta && ta[2] && !(+ta[3] === 0 && +ta[4] === 0)) { baslama = fgT(ta[2]); if (baslama) baslama.setHours(+ta[3], +ta[4]); }
+    const ya = t.match(/Yapılan\s*Ameliyat\s*:?\s*([\s\S]{3,300}?)\s*(?:Başlama|Ameliyat\s*Tarihi|Cerrah|Asistan|Anestezi)/i);
+    const yapilan = ya ? ya[1].replace(/\s+/g, ' ').replace(/^\d{5,}\s*/, '').trim() : '';
+    const yas = (t.match(/Yaşı\s*:?\s*(\d{1,3})\b/i) || [])[1];
+    const cm = t.match(/Cinsiyeti\s*:?\s*(Erkek|Kadın|E|K)\b/i);
+    const k = trKucuk(`${yapilan}\n${t}`), ky = trKucuk(yapilan);
+    const DEB = /debrid|nekrozektomi|fasi?y?otomi|fournier|nekrotik doku|nekroz|insizyon|drenaj|apse/;
+    const KAPAMA = /kapama|kapatil|kapatma|kapaniş|devamlilik|restorasyon/;
+    const kolostomi = /kolostomi|sigmoidostomi|transversostomi|hartmann/.test(ky) ? !KAPAMA.test(ky) : /(kolostomi|sigmoidostomi|transversostomi)\s*(açildi|yapildi|oluşturuldu|ağzi)|loop kolostomi|uç kolostomi/.test(k) && !KAPAMA.test(k);
+    const ileostomi = /ileostomi/.test(ky) ? !KAPAMA.test(ky) : /ileostomi\s*(açildi|yapildi|oluşturuldu)/.test(k);
+    return { tarih, baslama, yapilan, yas: yas ? +yas : null, cins: cm ? (/^k/i.test(cm[1]) ? 'Kadın' : 'Erkek') : '', debridman: DEB.test(ky || k), kolostomi, ileostomi, fmk: /flexi-?seal|fekal yönetim|fekal kateter|rektal tüp|rektal kateter/.test(k) };
+  }
+  // Fizik muayenedeki vital bulgular (zaman noktası kullanıcıca doğrulanmalı)
+  function fgVitalCoz(metin) {
+    const t = fgTek(metin).toLocaleLowerCase('tr'), o = {};
+    const al = (re, f, alt, ust) => { const m = t.match(re); if (!m) return null; const v = f(m); return v != null && v >= alt && v <= ust ? v : null; };
+    o.ates = al(/(?:ateş|vücut ısısı|(?:^|\s)ısı)\s*:?\s*(3[3-9](?:[.,]\d)?|4[0-2](?:[.,]\d)?)/, m => num(m[1]), 33, 43);
+    o.nabiz = al(/(?:nabız|\bnb\b|\bnab\b|kalp hızı|\bkta\b|\bhr\b)\s*:?\s*(\d{2,3})/, m => +m[1], 20, 250);
+    const kb = t.match(/(?:\bta\b|\bkb\b|tansiyon|arter(?:iyel)? basınç\S*|kan basıncı)\s*:?\s*(\d{2,3})\s*\/\s*(\d{2,3})/);
+    if (kb && +kb[1] >= 40 && +kb[1] <= 260 && +kb[2] >= 20 && +kb[2] < +kb[1]) { o.skb = +kb[1]; o.oab = Math.round((+kb[1] + 2 * +kb[2]) / 3); }
+    o.ss = al(/(?:solunum sayısı|solunum hızı|\bss\b|\brr\b)\s*:?\s*(\d{1,2})/, m => +m[1], 4, 70);
+    o.gks = al(/(?:\bgks\b|\bgcs\b|glasgow(?:\s*koma\s*skoru)?)\s*:?\s*(\d{1,2})/, m => +m[1], 3, 15);
+    return o;
+  }
+  function fgBoyKilo(metin) {
+    const m = fgTek(metin).match(/By\s*\/\s*Kl\s*\/\s*VK[İI]\s*:?\s*(\d{2,3})\s*-\s*(\d{2,3}(?:[.,]\d+)?)/i);
+    if (!m) return {};
+    const boy = +m[1], kilo = num(m[2]);
+    return { boy: boy >= 100 && boy <= 230 ? boy : null, kilo: kilo >= 25 && kilo <= 300 ? kilo : null };
+  }
+  function fgEkHastalik(metin) {
+    const ham = fgTek(metin), t = ham.toLocaleLowerCase('tr'), out = new Set();
+    const kodlar = [...ham.matchAll(/\b([A-Z]\d{2}(?:\.\d{1,2})?)/g)].map(m => m[1]);
+    for (const [ad, re, icd] of FG_EK) {
+      if (kodlar.some(k => icd.test(k))) { out.add(ad); continue; }
+      const g = new RegExp(re.source, 'g'); let m;
+      // olumsuzlama aynı yan cümlede aranır: "DM yok", "KOAH (-)", "kronik böbrek yetmezliği saptanmadı"
+      while ((m = g.exec(t))) { if (!FG_OLUMSUZ.test(t.slice(m.index + m[0].length, m.index + m[0].length + 45).split(/[.,;:\n]/)[0])) { out.add(ad); break; } }
+    }
+    if (out.has('DM (organ hasarlı)')) out.delete('DM (komplikasyonsuz)');
+    if (out.has('Orta-ağır karaciğer hastalığı')) out.delete('Hafif karaciğer hastalığı');
+    if (out.has('Metastatik solid tümör')) out.delete('Solid tümör (metastazsız)');
+    return [...out];
+  }
+  function fgKaynakOnerisi(metin) {
+    const k = trKucuk(metin), b = [];
+    if (/perianal|perirektal|anorektal|iskiorektal|rektum|rektal|anal apse|anal fistül|hemoroid|pilonidal/.test(k)) b.push('Anorektal');
+    if (/üretra|uretra|skrotal|skrotum|testis|epididim|prostat|sonda|üriner|penil|penis|vulva|bartholin/.test(k)) b.push('Ürogenital');
+    if (/fronkül|deri enfeks|deri apse|selülit|travma|yanik|basi yarasi|dekübit|enjeksiyon/.test(k)) b.push('Deri');
+    return b;
+  }
+  // Laboratuvar: alan → [ad deseni, izinli gruplar]
+  const FG_LAB = [
+    ['na', /^(sodyum|na\+?)$/, ['Biyokimya']], ['k', /^(potasyum|k\+?)$/, ['Biyokimya']], ['kre', /^kreatinin$/, ['Biyokimya']],
+    ['hco3', /^(bikarbonat|hco3-?|total co2|std\.? ?hco3|hco3\s*std|shco3)$/, ['Biyokimya', 'Kan gazı']],
+    ['hct', /^(hematokrit|hct)$/, ['Hemogram']], ['wbc', /^(lökosit|lokosit|wbc)$/, ['Hemogram']], ['hb', /^(hemoglobin|hgb|hb)$/, ['Hemogram']],
+    ['neu', /^(nötrofil|notrofil|neu|neut)\s*(#|sayısı|abs\.?)$|^(neu|neut)#$/, ['Hemogram']], ['lym', /^(lenfosit|lym|lymph)\s*(#|sayısı|abs\.?)$|^(lym|lymph)#$/, ['Hemogram']],
+    ['lymp', /^(lenfosit|lym|lymph)\s*(%|yüzdesi)$|^(lym|lymph)%$/, ['Hemogram']], ['plt', /^(trombosit|plt)$/, ['Hemogram']],
+    ['alb', /^alb[uü]min$/, ['Biyokimya']], ['kol', /^(total kolesterol|kolesterol|kolesterol,? total|kolesterol \(total\))$/, ['Biyokimya']],
+    ['tbil', /^(total bilirubin|bilirubin,? total|bilirubin \(total\)|t\.? ?bil|tbil)$/, ['Biyokimya', 'Kan gazı']],
+    ['laktat', /^(laktat|lac|clac|laktik asit)/, ['Kan gazı', 'Biyokimya']],
+  ];
+  function fgLabDonustur(alan, v, birim) {
+    const b = String(birim || '');
+    if (['wbc', 'neu', 'lym'].includes(alan) && v >= 300) return v / 1000;
+    if (alan === 'plt' && v >= 5000) return v / 1000;
+    if (alan === 'kre' && /mol/i.test(b)) return v / 88.4;
+    if (alan === 'alb' && (v > 10 || /g\/l/i.test(b) && !/dl/i.test(b))) return v / 10;
+    if (alan === 'hct' && v < 1) return v * 100;
+    if (alan === 'hb' && v > 30) return v / 10;
+    if (alan === 'kol' && /mol/i.test(b)) return v * 38.67;
+    if (alan === 'tbil' && /mol/i.test(b)) return v / 17.1;
+    return v;
+  }
+  // raporlar: raporOku çıktıları. Her alan için penceredeki ilk (en erken numune) değer; HCO3'te önce serum.
+  function fgLabSec(raporlar, bas, son, kolSon) {
+    const aday = {};
+    for (const r of raporlar) {
+      if (!r.testler || !r.zaman) continue;
+      for (const t of r.testler) {
+        if (t.v == null) continue;
+        const g = testGrubu(t, r);
+        for (const [alan, re, gruplar] of FG_LAB) {
+          if (!gruplar.includes(g) || !adAdaylari(t.ad).some(a => re.test(adKucuk(a)))) continue;
+          const ust = alan === 'kol' ? kolSon : son;
+          if (r.zaman < bas || r.zaman > ust) continue;
+          const v = fgLabDonustur(alan, t.v, t.birim), sira = gruplar.indexOf(g);
+          const o = aday[alan];
+          if (!o || sira < o.sira || (sira === o.sira && r.zaman < o.t)) aday[alan] = { v: Math.round(v * 100) / 100, t: r.zaman, sira, kaynak: `${r.baslik || r.tur} ${new Date(r.zaman).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` };
+          break;
+        }
+      }
+    }
+    return aday;
+  }
+  const FG_LAB_KART = k => !/M[İI]KRO|KÜLTÜR|KULTUR|KAN BANK|PATOLOJ|SEROLOJ/i.test(`${k.tur} ${k.baslik}`) && (/LAB_SONUC|LAB/i.test(k.sablon || k.belge || '') || LAB_BENZERI.test(`${k.tur} ${k.baslik}`));
+  const FG_RAD_KART = k => /TOMOGRAF|\bBT\b|MR RAPOR|MANYET|REZONANS|TOMRAP|EMRRAP/i.test(`${k.tur} ${k.baslik} ${k.belge || ''}`) && !k.pacs;
+  const fgGunEkle = (d, g) => { const x = new Date(d); x.setDate(x.getDate() + g); return x; };
+  const fgGunFark = (a, b) => Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
+  const fgTarihStr = d => d ? d.toLocaleDateString('tr-TR') : '';
+
+  // Okunan raporlardan satır değerleri. Girdi: { indeks, epikriz (fgEpikrizCoz), ameliyatlar [fgAmeliyatCoz + {metin}], lab [raporOku], gozlem (metin), radKartlari, radlar [{tarih, sonuc}] }
+  function fgDegerler(g) {
+    const d = {}, not = [], bos = [];
+    const ep = g.epikriz;
+    const indeks = g.indeks;
+    const yatis = ep?.yatis || null;
+    // Ameliyatlar: indeks yatıştakiler, tarihe göre
+    const am = (g.ameliyatlar || []).filter(a => a.tarih).sort((a, b) => (a.baslama || a.tarih) - (b.baslama || b.tarih));
+    const deb = am.filter(a => a.debridman);
+    const ilk = deb[0] || null;
+    const ilkGun = ilk ? ilk.tarih : indeks;
+    if (ilk && indeks && fgGunFark(ilk.tarih, indeks) !== 0) not.push(`İlk debridman notu ${fgTarihStr(ilk.tarih)}, tablodaki indeks tarihi ${fgTarihStr(indeks)}; kontrol edin`);
+    // Hasta ve sonuç
+    if (ep) {
+      const yas = fgYas(ep.dogum, yatis || indeks); if (yas != null) d.yas = yas;
+      if (ep.cins) d.cins = ep.cins;
+      const o = fgCikisOlum(ep.cikisSekli); if (o) d.olum = o; else bos.push(`Hastane içi ölüm: çıkış şekli "${ep.cikisSekli || 'okunamadı'}"`);
+      if (yatis && ep.cikis && ep.cikis >= yatis) d.yatisGun = fgGunFark(ep.cikis, yatis);
+      if (o && ilkGun && ep.cikis) {
+        const g30 = fgGunFark(ep.cikis, ilkGun);
+        if (o === 'Evet') d.olum30 = g30 <= 30 ? 'Evet' : 'Hayır';
+        else if (g30 >= 30) d.olum30 = 'Hayır';
+        else bos.push('30 günde ölüm: taburculuk 30. günden önce, sonrası bilinmiyor');
+      }
+      const s = trKucuk(`${ep.seyir}\n${ep.oyku}`);
+      if (/yoğun bakim|reanimasyon|(?:^|[\s(])yb[üu](?=[\s.,;:)'’]|$)/.test(s)) { d.ybu = 'Evet'; bos.push('YBÜ süresi: epikrizden gün sayısı okunmadı'); }
+      if (/(diş merkez|başka merkez|başka bir merkez|devlet hastanesi|eğitim ve araştirma|özel hastane|dişarida)[^.]{0,120}(debrid|opere|ameliyat)|(debrid|opere|ameliyat)[^.]{0,80}(sevk|yönlendiril)/.test(trKucuk(ep.oyku))) d.sevk = 'Evet';
+      if (/akut böbrek|\baby\b|\baki\b|\bn17/.test(trKucuk(`${ep.tani}\n${ep.seyir}`))) d.aby = 'Evet';
+      const v = fgVitalCoz(ep.fizik);
+      const vk = Object.keys(v).filter(k => v[k] != null);
+      vk.forEach(k => { d[k] = v[k]; });
+      const etiket = k => Object.keys(FG_ALAN).find(b => FG_ALAN[b] === k) || k;
+      if (vk.length) not.push(`Vital bulgular (${vk.map(etiket).join(', ')}) epikriz fizik muayenesinden; ilk 24 saat / debridman öncesi olduğunu doğrulayın`);
+      const ek = fgEkHastalik(`${ep.oyku}\n${ep.tani}`);
+      ek.forEach(e => { d['eh:' + e] = 'Evet'; });
+      not.push(ek.length ? `Ek hastalık önerisi: ${ek.join(', ')}. Epikrizi okuyunca "Ek hastalıklara bakıldı"ya Evet yazın` : 'Ek hastalık bulunamadı; epikrizi okuyup "Ek hastalıklara bakıldı"yı siz doldurun');
+    } else bos.push('İndeks yatışın epikrizi bulunamadı: yaş, cinsiyet, ölüm, yatış süresi ve ek hastalıklar boş');
+    // Yaş/cinsiyet epikrizde yoksa ameliyat notundan
+    const a0 = am[0];
+    if (d.yas == null && a0?.yas != null) d.yas = a0.yas;
+    if (!d.cins && a0?.cins) d.cins = a0.cins;
+    // Ameliyat notları
+    if (am.length) {
+      // Aynı seansın birden çok notu (ör. debridman + kolostomi, iki cerrahın notu) tek seans sayılır: 3 saatten yakın başlama ya da saatsiz aynı gün
+      const seans = [];
+      for (const a of deb) { const t = (a.baslama || a.tarih).getTime(); const s0 = seans.find(x => (a.baslama && x.baslama ? Math.abs(x.t - t) < 3 * 36e5 : fgGunFark(x.tarih, a.tarih) === 0)); if (!s0) seans.push({ t, baslama: !!a.baslama, tarih: a.tarih }); }
+      d.debSay = seans.length;
+      if (seans.length < deb.length) not.push(`Debridman sayısı: ${deb.length} ameliyat notu ${seans.length} seans sayıldı (yakın saatli notlar birleştirildi); doğrulayın`);
+      if (!deb.length) bos.push('Debridman sayısı: ameliyat notlarında debridman sözcüğü bulunamadı');
+      const kol = am.find(a => a.kolostomi), ile = am.find(a => a.ileostomi), fmk = am.find(a => a.fmk) || (ep && /flexi-?seal|fekal yönetim|fekal kateter|rektal tüp/.test(trKucuk(ep.seyir)));
+      if (kol) { d.div = 'Kolostomi'; if (ilkGun) d.divGun = Math.max(0, fgGunFark(kol.tarih, ilkGun)); }
+      else if (ile) bos.push(`Fekal diversiyon: ${fgTarihStr(ile.tarih)} notunda ileostomi var, listede karşılığı yok`);
+      else if (fmk) { d.div = 'Fekal yönetim kateteri'; bos.push('Diversiyon günü: kateterin takıldığı gün notlardan okunamadı'); }
+      else if (ep && !/kolostomi|ileostomi|stoma/.test(trKucuk(`${ep.seyir}\n${ep.tani}`))) { d.div = 'Yok'; not.push('Fekal diversiyon "Yok": ameliyat notlarında ve epikrizde stoma/kateter geçmiyor; doğrulayın'); }
+      else bos.push('Fekal diversiyon: epikrizde stoma geçiyor ama ameliyat notunda bulunamadı');
+    } else bos.push('İndeks yatışa ait ameliyat notu bulunamadı');
+    // Radyoloji
+    if (g.radKartlari) {
+      if (!g.radKartlari.length) { d.radyo = 'Görüntüleme yok'; not.push('Radyoloji: yatış ile ilk debridman arasında BT/MR raporu bulunamadı ("Görüntüleme yok" yazıldı), doğrulayın'); }
+      else bos.push(`Radyolojik yayılım: ${g.radKartlari.length} BT/MR raporu var, sonucu notta; KFGSI'yı siz verin`);
+    }
+    // Boy/kilo
+    const bk = fgBoyKilo(g.gozlem || '');
+    if (bk.boy) d.boy = bk.boy; if (bk.kilo) d.kilo = bk.kilo;
+    // Laboratuvar
+    if (g.lab) {
+      // Başlangıç: yatış günü ya da (acilde, yatıştan önce opere edilenlerde) ilk debridmandan bir gün öncesi, hangisi erkense.
+      // Bitiş: ilk debridmanın başlama saati; saat yoksa o günün sonu.
+      const ilkGun0 = new Date(ilkGun || indeks); ilkGun0.setHours(0, 0, 0, 0);
+      const gun0 = new Date(Math.min(yatis ? new Date(yatis).setHours(0, 0, 0, 0) : Infinity, fgGunEkle(ilkGun0, -1).getTime()));
+      let son = ilk?.baslama ? new Date(ilk.baslama) : new Date(ilkGun0.getTime() + 864e5 - 1);
+      if (son - gun0 > 3 * 864e5) son = new Date(gun0.getTime() + 3 * 864e5 - 1);
+      const kolSon = new Date(Math.max(son.getTime(), gun0.getTime() + 4 * 864e5 - 1));
+      const lab = fgLabSec(g.lab, gun0.getTime(), son.getTime(), kolSon.getTime());
+      for (const [k, o] of Object.entries(lab)) d[k] = o.v;
+      g._labKaynak = lab;
+      if (Object.keys(lab).length) not.push(`Lab penceresi ${gun0.toLocaleDateString('tr-TR')} 00:00 – ${son.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${ilk?.baslama ? ' (ilk debridmanın başlama saati)' : ' (ilk debridmanın saati okunamadı, gün sonu alındı)'}; her test için pencerenin ilk değeri`);
+      const eksikLab = ['na', 'k', 'kre', 'hco3', 'hct', 'wbc'].filter(k => d[k] == null);
+      if (eksikLab.length) bos.push(`Lab (1. öncelik) bulunamadı: ${eksikLab.map(k => Object.keys(FG_ALAN).find(b => FG_ALAN[b] === k)).join(', ')}`);
+    }
+    bos.push('Okunmayan alanlar (rapor düzeninde yok, elle): başvuru–debridman saati, YBÜ süresi, vazopressör, mekanik ventilasyon, idrar, PaO₂/FiO₂, klinik yayılım (UFGSI), kaynak');
+    if (!d.ates || !d.nabiz || !d.ss) bos.push('Vital bulgular: gözlem kağıdında yazı olarak değer yok (çizelge), epikrizde de bulunamadı');
+    return { d, not, bos };
+  }
+
+  /* ---- portaldan okuma ---- */
+  async function fgHastaBul(dosya) {
+    const r = await fetch('/api/hasta_ara', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adi: '', soyadi: '', ana_adi: '', baba_adi: '', kimlik_no: '', dosya_no: dosya, telefon: '' }) });
+    if (r.status === 401 || r.status === 403 || (r.redirected && /login|giris|oturum|auth/i.test(r.url))) throw oturumHatasi();
+    if (!r.ok) throw new Error(`hasta arama HTTP ${r.status}`);
+    let j; try { j = await r.json(); } catch (e) { throw oturumHatasi(); }
+    const l = (j.hastalar || []).filter(h => String(h.hkno || '').toUpperCase() === dosya.toUpperCase());
+    if (l.length !== 1) throw new Error(l.length ? 'dosya numarasıyla birden çok hasta' : 'dosya numarasıyla hasta bulunamadı');
+    return { anahtar: l[0].encrypted_hkno, ad: `${l[0].adi || ''} ${l[0].soyadi || ''}`.trim() };
+  }
+  async function fgMetinOku(k) { const r = await raporOku(k, true); await sleep(BEKLEME_MS); return r; }
+  async function fgHastaOku(h, log) {
+    const hasta = await fgHastaBul(h.dosya);
+    const kartlar = kartlariBul(new DOMParser().parseFromString(await getText(`/doktor_rapor_goruntule_modal/${hasta.anahtar}`), 'text/html'));
+    const prot = h.protokol.toUpperCase();
+    const protMu = k => String(k.belge || '').toUpperCase().includes(prot);
+    const indeks = h.indeks;
+    const yakin = (k, once, sonra) => k.tarih && indeks && k.tarih >= fgGunEkle(indeks, -once) && k.tarih <= fgGunEkle(indeks, sonra);
+    const okumaHata = [];
+    const guvenli = async (k, ne) => { try { return await fgMetinOku(k); } catch (e) { if (e.sorun === 'oturum') throw e; okumaHata.push(`${ne} ${k.tarih ? fgTarihStr(k.tarih) : ''} okunamadı (${e.message})`); return null; } };
+    // Epikriz: önce anahtarında protokol olan; yoksa indeks tarihine yakın epikrizlerden metninde protokol geçen
+    const epKart = kartlar.filter(k => /EP[İI]KR[İI]Z/i.test(`${k.tur} ${k.baslik}`));
+    let epikriz = null, epMetin = '';
+    const epAday = epKart.filter(protMu).length ? epKart.filter(protMu) : epKart.filter(k => yakin(k, 10, 200));
+    for (const k of epAday) { const r = await guvenli(k, 'Epikriz'); const m = r?.metin || ''; if (m && (protMu(k) || m.toUpperCase().includes(prot))) { epMetin = m; epikriz = fgEpikrizCoz(m); break; } }
+    const yatis = epikriz?.yatis || fgGunEkle(indeks, -1), cikis = epikriz?.cikis || fgGunEkle(indeks, 90);
+    log(`${h.no}: epikriz ${epikriz ? 'bulundu' : 'bulunamadı'}`);
+    // Ameliyat notları
+    const amKart = kartlar.filter(k => ameliyatNotuMu(k.tur, k.baslik));
+    const amSec = amKart.filter(protMu).length ? amKart.filter(protMu) : amKart.filter(k => k.tarih && k.tarih >= fgGunEkle(yatis, -1) && k.tarih <= fgGunEkle(cikis, 1));
+    const ameliyatlar = [];
+    for (const k of amSec) { const r = await guvenli(k, 'Ameliyat notu'); if (r) { const a = fgAmeliyatCoz(r.metin || ''); if (!a.tarih && k.tarih) a.tarih = k.tarih; ameliyatlar.push({ ...a, metin: anonimMetin(r.metin || '', hasta.ad) }); } }
+    log(`${h.no}: ${ameliyatlar.length} ameliyat notu`);
+    const ilkDeb = ameliyatlar.filter(a => a.debridman && a.tarih).sort((a, b) => a.tarih - b.tarih)[0];
+    const ilkGun = ilkDeb?.tarih || indeks || yatis;
+    // Laboratuvar: yatıştan ilk debridmana (kolesterol için +3 gün) kadar
+    const labBas = fgGunEkle(new Date(Math.min(yatis, ilkGun)), -2);
+    // Protokole göre süzülmez: acilde (yatıştan önce, başka protokolle) alınan ilk kan çoğu zaman debridman öncesi tek değerdir
+    const labKart = kartlar.filter(FG_LAB_KART).filter(k => k.tarih && k.tarih >= labBas && k.tarih <= fgGunEkle(labBas, 6));
+    const lab = [];
+    for (const k of labKart) { const r = await guvenli(k, 'Lab'); if (r) lab.push(r); }
+    log(`${h.no}: ${lab.length} laboratuvar raporu`);
+    // Gözlem kağıdı (boy/kilo)
+    const gzKart = kartlar.filter(k => /G[ÖO]ZLEM KA[ĞG]IDI/i.test(`${k.tur} ${k.baslik}`)).filter(k => protMu(k) || (k.tarih && k.tarih >= fgGunEkle(yatis, -1) && k.tarih <= fgGunEkle(ilkGun, 1))).sort((a, b) => (a.tarih || 0) - (b.tarih || 0));
+    let gozlem = '';
+    for (const k of gzKart.slice(0, 2)) { const r = await guvenli(k, 'Gözlem kağıdı'); if (r?.metin && fgBoyKilo(r.metin).boy) { gozlem = r.metin; break; } gozlem = gozlem || r?.metin || ''; }
+    // BT/MR: yatıştan bir gün önce ile ilk debridman günü arası
+    const radKartlari = kartlar.filter(FG_RAD_KART).filter(k => k.tarih && k.tarih >= fgGunEkle(yatis, -1) && k.tarih <= ilkGun);
+    const radlar = [];
+    for (const k of radKartlari.slice(0, 3)) { const r = await guvenli(k, 'BT/MR'); if (r) radlar.push(`${fgTarihStr(k.tarih)} ${k.baslik}: ${radSonuc(r.metin || '').sonuc || '(sonuç bölümü bulunamadı)'}`); }
+    const g = { indeks, epikriz, ameliyatlar, lab, gozlem, radKartlari, radlar };
+    const sonuc = fgDegerler(g);
+    sonuc.bos.push(...okumaHata);
+    // Not sayfası için kısa metinler (ad soyad ve kimlik satırları çıkarılmış)
+    sonuc.metin = {
+      oyku: epikriz ? anonimMetin(epikriz.oyku, hasta.ad).slice(0, 700) : '',
+      ameliyat: ameliyatlar.map(a => `${fgTarihStr(a.tarih)} ${a.yapilan}`).join(' · '),
+      ilkNot: ilkDeb ? ilkDeb.metin.slice(0, 900) : '',
+      rad: radlar.join(' | ').slice(0, 900),
+      kaynak: fgKaynakOnerisi(`${epikriz?.oyku || ''}\n${epikriz?.tani || ''}\n${ilkDeb?.metin || ''}`),
+      labKaynak: Object.entries(g._labKaynak || {}).map(([k, o]) => `${Object.keys(FG_ALAN).find(b => FG_ALAN[b] === k) || k}: ${o.kaynak}`).join('; '),
+    };
+    return sonuc;
+  }
+
+  /* ---- ekran ---- */
+  const FG = { dosyalar: null, tablo: null, ad: '', calisiyor: false, dur: false, sonuc: new Map(), log: [] };
+  function fournierPenceresi(v) {
+    const t = FG.tablo;
+    const hs = t ? t.hastalar : [];
+    const islenecek = hs.filter(h => h.karar !== 'Dışla');
+    const biten = [...FG.sonuc.values()].filter(s => !s.hata).length, hatali = [...FG.sonuc.values()].filter(s => s.hata).length;
+    v.innerHTML = `<h1>Araştırma tablosu doldur (Fournier)</h1><p class="sub">Veri toplama Excel'inizi seçin. Her satırın dosya ve indeks protokol numarasıyla Farabi'deki epikriz, ameliyat notları, laboratuvar ve gözlem kağıdı okunur; yalnız <b>boş</b> hücreler doldurulur ve doldurulmuş kopya İndirilenler klasörüne kaydedilir.</p>
+      <div class="sorun" style="margin-bottom:14px"><div><b>Dosya bu bilgisayarda açılır, hiçbir yere gönderilmez.</b><ul>
+        <li>Okunamayan ya da emin olunamayan değer boş bırakılır, nedeni yeni "${FG_NOT_SAYFA}" sayfasında yazar. Hiçbir değer tahmin edilmez.</li>
+        <li>Ek hastalıklar, vital bulgular ve "Yok" yazılan alanlar öneridir: epikrizi okuyarak doğrulayın.</li>
+        <li>Dosyayı buluta eşitlenen klasöre koymayın, e-postayla göndermeyin.</li></ul></div></div>
+      <div class="card"><h2>1. Excel dosyası</h2><div style="padding:10px 14px">
+        <input type="file" id="ht-fg-dosya" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <p class="mu" id="ht-fg-bilgi" style="margin:8px 0 0">${t ? `${esc(FG.ad)} · ${hs.length} hasta satırı · ${hs.length - islenecek.length} "Dışla" atlanacak` : 'Henüz dosya seçilmedi.'}</p></div></div>
+      ${t ? `<div class="card"><h2>2. Farabi'den oku</h2><div style="padding:10px 14px">
+        <label class="row" style="padding:3px 0">Satırlar: <select id="ht-fg-kapsam"><option value="hepsi">"Dışla" dışındaki tüm hastalar (${islenecek.length})</option><option value="dahil">yalnız "Dahil" yazılanlar (${hs.filter(h => h.karar === 'Dahil').length})</option><option value="ilk5">ilk 5 hasta (deneme)</option></select></label>
+        <p class="row" style="margin-top:8px"><button class="btn p" id="ht-fg-basla" ${FG.calisiyor ? 'disabled' : ''}>Okumayı başlat</button><button class="btn" id="ht-fg-dur" ${FG.calisiyor ? '' : 'disabled'}>Durdur</button>
+        <span class="mu">${FG.calisiyor ? 'Okunuyor… ' : ''}${biten} hasta okundu${hatali ? `, ${hatali} hastada sorun` : ''}. Hasta başına 20–60 sn sürebilir.</span></p>
+        <pre class="mu" id="ht-fg-log" style="max-height:180px;overflow:auto;white-space:pre-wrap;font-size:12px;margin:6px 0 0">${esc(FG.log.slice(-40).join('\n'))}</pre></div></div>
+      <div class="card"><h2>3. Doldurulmuş Excel</h2><div style="padding:10px 14px"><p class="row"><button class="btn p" id="ht-fg-indir" ${biten && !FG.calisiyor ? '' : 'disabled'}>Doldurulmuş kopyayı indir</button><span class="mu" id="ht-fg-msg"></span></p></div></div>` : ''}`;
+    v.querySelector('#ht-fg-dosya').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        if (typeof DecompressionStream === 'undefined') throw new Error('Bu tarayıcı Excel dosyasını açamıyor (Chrome ya da Edge kullanın)');
+        FG.dosyalar = await fgZipAc(await f.arrayBuffer()); FG.tablo = fgTabloOku(FG.dosyalar); FG.ad = f.name; FG.sonuc = new Map(); FG.log = [];
+      } catch (err) { FG.tablo = null; v.querySelector('#ht-fg-bilgi').textContent = 'Dosya açılamadı: ' + err.message; return; }
+      fournierPenceresi(v);
+    };
+    if (!t) return;
+    v.querySelector('#ht-fg-dur').onclick = () => { FG.dur = true; };
+    v.querySelector('#ht-fg-basla').onclick = async () => {
+      const kapsam = v.querySelector('#ht-fg-kapsam').value;
+      let liste = kapsam === 'dahil' ? hs.filter(h => h.karar === 'Dahil') : islenecek;
+      if (kapsam === 'ilk5') liste = liste.slice(0, 5);
+      FG.calisiyor = true; FG.dur = false; fournierPenceresi(v);
+      const log = m => { FG.log.push(m); const p = app && app.querySelector('#ht-fg-log'); if (p) { p.textContent = FG.log.slice(-40).join('\n'); p.scrollTop = p.scrollHeight; } };
+      for (const h of liste) {
+        if (FG.dur || !app) break;
+        if (FG.sonuc.has(h.satir) && !FG.sonuc.get(h.satir).hata) continue;
+        if (!h.dosya || !h.protokol) { FG.sonuc.set(h.satir, { hata: 'dosya ya da protokol numarası yok' }); continue; }
+        try { FG.sonuc.set(h.satir, await fgHastaOku(h, log)); log(`${h.no}: tamam`); }
+        catch (e) { FG.sonuc.set(h.satir, { hata: e.message }); log(`${h.no}: ${e.message}`); if (e.sorun === 'oturum') { log('Portal oturumu kapanmış: giriş yapıp yeniden başlatın.'); break; } }
+      }
+      FG.calisiyor = false; if (app && S.gorunum === 'fournier') fournierPenceresi(app.querySelector('#ht-view'));
+    };
+    v.querySelector('#ht-fg-indir').onclick = () => {
+      try {
+        const blob = fgDoldur(FG.dosyalar, FG.sonuc);
+        const url = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = url; a.download = FG.ad.replace(/\.xlsx$/i, '') + ' (betikle dolduruldu).xlsx';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+        v.querySelector('#ht-fg-msg').textContent = 'İndirilenler klasörüne kaydedildi.';
+      } catch (err) { v.querySelector('#ht-fg-msg').textContent = 'Dosya oluşturulamadı: ' + err.message; }
+    };
+  }
+  // Sonuçları tablonun yeni bir kopyasına yazar (özgün dosya değişmez)
+  function fgDoldur(dosyalar, sonuclar) {
+    const tablo = fgTabloOku(dosyalar);
+    const notlar = [['Satır', 'Çalışma no', 'Durum', 'Yazılan sütunlar', 'Dolu olduğu için yazılmayan', 'Boş kalan / sorun', 'Doğrulanacaklar', 'Kaynak önerisi', 'Ameliyatlar', 'İlk debridman notu (ad ve kimlik satırları çıkarıldı)', 'Epikriz öykü', 'BT/MR sonucu', 'Lab kaynağı']];
+    for (const h of tablo.hastalar) {
+      const s = sonuclar.get(h.satir); if (!s) continue;
+      if (s.hata) { notlar.push([h.satir, h.no, 'okunamadı: ' + s.hata]); continue; }
+      const yazilan = [], dolu = [];
+      for (const [k, v] of Object.entries(s.d)) {
+        const sn = tablo.sutun[k]; if (!sn) continue;
+        if (fgHucreYaz(tablo, h.satir, sn, v)) yazilan.push(fgSutunHarf(sn)); else dolu.push(fgSutunHarf(sn));
+      }
+      notlar.push([h.satir, h.no, 'okundu', yazilan.join(' '), dolu.join(' '), { v: s.bos.join('\n'), s: 5 }, { v: s.not.join('\n'), s: 5 }, s.metin.kaynak.join(' / '), { v: s.metin.ameliyat, s: 5 }, { v: s.metin.ilkNot, s: 5 }, { v: s.metin.oyku, s: 5 }, { v: s.metin.rad, s: 5 }, { v: s.metin.labKaynak, s: 5 }]);
+    }
+    return fgKitapYaz(dosyalar, tablo, notlar);
+  }
+
+  // Testler için (testler/fourniertest.js): yalnız veri içermeyen saf işlevler sayfaya açılır
+  if (window.__htFgTest && typeof window.__htFgTest === 'object') Object.assign(window.__htFgTest, { fgEpikrizCoz, fgAmeliyatCoz, fgVitalCoz, fgBoyKilo, fgEkHastalik, fgKaynakOnerisi, fgLabSec, fgDegerler, fgCikisOlum, fgYas, fgZipAc, fgTabloOku, fgDoldur, fgHastaOku, raporOku, kartlariBul });
 
   /* =================== güncelleme =================== */
   /* =================== sekmeler arası kilit =================== */

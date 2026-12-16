@@ -25,4 +25,10 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 
 `node testler/kilittest.js farabi-servis-takip.user.js` — hasta listesi iki sekmede açıkken yalnızca bir sekmenin güncelleme yapmasını sınar.
 
+`node testler/fourniertest.js farabi-servis-takip.user.js` — Fournier araştırma tablosunun doldurulmasını sahte portal ve sentetik rapor PDF'leriyle (testler/ornek/fournier, gerçek hasta yok) uçtan uca sınar: Excel'i açma, indeks yatışın raporlarını protokol numarasıyla seçme, debridman öncesi ilk lab değeri, dolu hücreye ve formüllere dokunmama (Playwright, Chromium).
+
 `node testler/konstest.js farabi-servis-takip.user.js` — servise gelen konsültasyon isteklerinin sahte portal sayfalarından okunmasını, sekme/rozet/bildirim davranışını sınar (Playwright, Chromium).
+
+## Araştırma tablosu (Fournier)
+
+"Excel'e aktar" → "Araştırma tablosu doldur (Fournier)": veri toplama Excel'i seçilir, her satırın dosya ve indeks protokol numarasıyla Farabi'deki epikriz, ameliyat notları, laboratuvar ve gözlem kağıdı okunur. Yalnız boş hücreler doldurulur; dolu hücrelere, formüllere ve "Dışla" satırlarına dokunulmaz. Doldurulmuş kopya İndirilenler'e kaydedilir, yanına "Betik notları" sayfası eklenir (her satırda neyin yazıldığı, neyin neden boş kaldığı, doğrulanması gerekenler). Okunamayan değer boş bırakılır, tahmin yazılmaz. Klinik yayılım, kaynak, başvuru–debridman süresi, vazopressör, mekanik ventilasyon, idrar ve PaO₂/FiO₂ rapor düzeninde bulunmadığı için elle girilir.
