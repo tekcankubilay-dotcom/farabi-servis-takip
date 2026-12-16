@@ -2356,7 +2356,8 @@
     const ilkGun = ilkDeb?.tarih || indeks || yatis;
     // Laboratuvar: yatıştan ilk debridmana (kolesterol için +3 gün) kadar
     const labBas = fgGunEkle(new Date(Math.min(yatis, ilkGun)), -2);
-    const labKart = kartlar.filter(FG_LAB_KART).filter(k => k.tarih && k.tarih >= labBas && k.tarih <= fgGunEkle(labBas, 6) && (!kartlar.filter(FG_LAB_KART).some(protMu) || protMu(k)));
+    // Protokole göre süzülmez: acilde (yatıştan önce, başka protokolle) alınan ilk kan çoğu zaman debridman öncesi tek değerdir
+    const labKart = kartlar.filter(FG_LAB_KART).filter(k => k.tarih && k.tarih >= labBas && k.tarih <= fgGunEkle(labBas, 6));
     const lab = [];
     for (const k of labKart) { const r = await guvenli(k, 'Lab'); if (r) lab.push(r); }
     log(`${h.no}: ${lab.length} laboratuvar raporu`);
