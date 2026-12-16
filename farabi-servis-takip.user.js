@@ -2449,7 +2449,7 @@
   }
 
   // Testler için (testler/fourniertest.js): yalnız veri içermeyen saf işlevler sayfaya açılır
-  if (window.__htFgTest && typeof window.__htFgTest === 'object') Object.assign(window.__htFgTest, { fgEpikrizCoz, fgAmeliyatCoz, fgVitalCoz, fgBoyKilo, fgEkHastalik, fgKaynakOnerisi, fgLabSec, fgDegerler, fgCikisOlum, fgYas, fgZipAc, fgTabloOku, fgDoldur });
+  if (window.__htFgTest && typeof window.__htFgTest === 'object') Object.assign(window.__htFgTest, { fgEpikrizCoz, fgAmeliyatCoz, fgVitalCoz, fgBoyKilo, fgEkHastalik, fgKaynakOnerisi, fgLabSec, fgDegerler, fgCikisOlum, fgYas, fgZipAc, fgTabloOku, fgDoldur, fgHastaOku });
 
   /* =================== güncelleme =================== */
   /* =================== sekmeler arası kilit =================== */
