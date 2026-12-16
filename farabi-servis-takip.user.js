@@ -2132,7 +2132,8 @@
     const t = fgTek(metin);
     const ta = t.match(/Ameliyat\s*Tarihi\s*:?\s*(\d{2}[./]\d{2}[./]\d{4})(?:\s+(\d{2}[./]\d{2}[./]\d{4})\s+(\d{2}):(\d{2}))?/i);
     let tarih = ta ? fgT(ta[1]) : null, baslama = null;
-    if (ta && ta[2]) { baslama = fgT(ta[2]); if (baslama) baslama.setHours(+ta[3], +ta[4]); }
+    // 00:00 başlama saati çoğu zaman girilmemiş saattir: bilinmiyor sayılır
+    if (ta && ta[2] && !(+ta[3] === 0 && +ta[4] === 0)) { baslama = fgT(ta[2]); if (baslama) baslama.setHours(+ta[3], +ta[4]); }
     const ya = t.match(/Yapılan\s*Ameliyat\s*:?\s*([\s\S]{3,300}?)\s*(?:Başlama|Ameliyat\s*Tarihi|Cerrah|Asistan|Anestezi)/i);
     const yapilan = ya ? ya[1].replace(/\s+/g, ' ').replace(/^\d{5,}\s*/, '').trim() : '';
     const yas = (t.match(/Yaşı\s*:?\s*(\d{1,3})\b/i) || [])[1];
@@ -2276,7 +2277,11 @@
     if (!d.cins && a0?.cins) d.cins = a0.cins;
     // Ameliyat notları
     if (am.length) {
-      d.debSay = deb.length;
+      // Aynı seansın birden çok notu (ör. debridman + kolostomi, iki cerrahın notu) tek seans sayılır: 3 saatten yakın başlama ya da saatsiz aynı gün
+      const seans = [];
+      for (const a of deb) { const t = (a.baslama || a.tarih).getTime(); const s0 = seans.find(x => (a.baslama && x.baslama ? Math.abs(x.t - t) < 3 * 36e5 : fgGunFark(x.tarih, a.tarih) === 0)); if (!s0) seans.push({ t, baslama: !!a.baslama, tarih: a.tarih }); }
+      d.debSay = seans.length;
+      if (seans.length < deb.length) not.push(`Debridman sayısı: ${deb.length} ameliyat notu ${seans.length} seans sayıldı (yakın saatli notlar birleştirildi); doğrulayın`);
       if (!deb.length) bos.push('Debridman sayısı: ameliyat notlarında debridman sözcüğü bulunamadı');
       const kol = am.find(a => a.kolostomi), ile = am.find(a => a.ileostomi), fmk = am.find(a => a.fmk) || (ep && /flexi-?seal|fekal yönetim|fekal kateter|rektal tüp/.test(trKucuk(ep.seyir)));
       if (kol) { d.div = 'Kolostomi'; if (ilkGun) d.divGun = Math.max(0, fgGunFark(kol.tarih, ilkGun)); }
@@ -2295,15 +2300,17 @@
     if (bk.boy) d.boy = bk.boy; if (bk.kilo) d.kilo = bk.kilo;
     // Laboratuvar
     if (g.lab) {
-      const gun0 = new Date(yatis || fgGunEkle(indeks, -1)); gun0.setHours(0, 0, 0, 0);
-      let son = fgGunEkle(gun0, 2); son = new Date(son.getTime() - 1);
-      if (ilk?.baslama && ilk.baslama < son) son = ilk.baslama;
-      else if (!ilk?.baslama && ilkGun) { const s2 = new Date(ilkGun); s2.setHours(23, 59, 59, 0); if (s2 < son) son = s2; }
-      const kolSon = new Date(gun0.getTime() + 4 * 864e5 - 1);
+      // Başlangıç: yatış günü ya da (acilde, yatıştan önce opere edilenlerde) ilk debridmandan bir gün öncesi, hangisi erkense.
+      // Bitiş: ilk debridmanın başlama saati; saat yoksa o günün sonu.
+      const ilkGun0 = new Date(ilkGun || indeks); ilkGun0.setHours(0, 0, 0, 0);
+      const gun0 = new Date(Math.min(yatis ? new Date(yatis).setHours(0, 0, 0, 0) : Infinity, fgGunEkle(ilkGun0, -1).getTime()));
+      let son = ilk?.baslama ? new Date(ilk.baslama) : new Date(ilkGun0.getTime() + 864e5 - 1);
+      if (son - gun0 > 3 * 864e5) son = new Date(gun0.getTime() + 3 * 864e5 - 1);
+      const kolSon = new Date(Math.max(son.getTime(), gun0.getTime() + 4 * 864e5 - 1));
       const lab = fgLabSec(g.lab, gun0.getTime(), son.getTime(), kolSon.getTime());
       for (const [k, o] of Object.entries(lab)) d[k] = o.v;
       g._labKaynak = lab;
-      if (Object.keys(lab).length) not.push(`Lab penceresi ${gun0.toLocaleDateString('tr-TR')} 00:00 – ${son.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${yatis ? '' : ' (yatış tarihi okunamadı, indeksten bir gün önce başlatıldı)'}; yatış saati bilinmediği için ilk 2 takvim günü alındı`);
+      if (Object.keys(lab).length) not.push(`Lab penceresi ${gun0.toLocaleDateString('tr-TR')} 00:00 – ${son.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}${ilk?.baslama ? ' (ilk debridmanın başlama saati)' : ' (ilk debridmanın saati okunamadı, gün sonu alındı)'}; her test için pencerenin ilk değeri`);
       const eksikLab = ['na', 'k', 'kre', 'hco3', 'hct', 'wbc'].filter(k => d[k] == null);
       if (eksikLab.length) bos.push(`Lab (1. öncelik) bulunamadı: ${eksikLab.map(k => Object.keys(FG_ALAN).find(b => FG_ALAN[b] === k)).join(', ')}`);
     }
@@ -2348,7 +2355,8 @@
     const ilkDeb = ameliyatlar.filter(a => a.debridman && a.tarih).sort((a, b) => a.tarih - b.tarih)[0];
     const ilkGun = ilkDeb?.tarih || indeks || yatis;
     // Laboratuvar: yatıştan ilk debridmana (kolesterol için +3 gün) kadar
-    const labKart = kartlar.filter(FG_LAB_KART).filter(k => k.tarih && k.tarih >= fgGunEkle(yatis, -1) && k.tarih <= fgGunEkle(yatis, 4) && (!kartlar.filter(FG_LAB_KART).some(protMu) || protMu(k)));
+    const labBas = fgGunEkle(new Date(Math.min(yatis, ilkGun)), -2);
+    const labKart = kartlar.filter(FG_LAB_KART).filter(k => k.tarih && k.tarih >= labBas && k.tarih <= fgGunEkle(labBas, 6) && (!kartlar.filter(FG_LAB_KART).some(protMu) || protMu(k)));
     const lab = [];
     for (const k of labKart) { const r = await guvenli(k, 'Lab'); if (r) lab.push(r); }
     log(`${h.no}: ${lab.length} laboratuvar raporu`);
@@ -2449,7 +2457,7 @@
   }
 
   // Testler için (testler/fourniertest.js): yalnız veri içermeyen saf işlevler sayfaya açılır
-  if (window.__htFgTest && typeof window.__htFgTest === 'object') Object.assign(window.__htFgTest, { fgEpikrizCoz, fgAmeliyatCoz, fgVitalCoz, fgBoyKilo, fgEkHastalik, fgKaynakOnerisi, fgLabSec, fgDegerler, fgCikisOlum, fgYas, fgZipAc, fgTabloOku, fgDoldur, fgHastaOku });
+  if (window.__htFgTest && typeof window.__htFgTest === 'object') Object.assign(window.__htFgTest, { fgEpikrizCoz, fgAmeliyatCoz, fgVitalCoz, fgBoyKilo, fgEkHastalik, fgKaynakOnerisi, fgLabSec, fgDegerler, fgCikisOlum, fgYas, fgZipAc, fgTabloOku, fgDoldur, fgHastaOku, raporOku, kartlariBul });
 
   /* =================== güncelleme =================== */
   /* =================== sekmeler arası kilit =================== */
