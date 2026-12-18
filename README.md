@@ -26,3 +26,5 @@ Sonraki sürümler otomatik gelir (Tampermonkey günde bir kez kontrol eder; hem
 `node testler/kilittest.js farabi-servis-takip.user.js` — hasta listesi iki sekmede açıkken yalnızca bir sekmenin güncelleme yapmasını sınar.
 
 `node testler/konstest.js farabi-servis-takip.user.js` — servise gelen konsültasyon isteklerinin sahte portal sayfalarından okunmasını, sekme/rozet/bildirim davranışını sınar (Playwright, Chromium).
+
+`node testler/sunucutest.js farabi-servis-takip.user.js` — hastane rapor sunucusu PDF yerine hata sayfası gönderdiğinde ya da raporun PDF'i olmadığında yanlış "portal yapısı değişmiş" uyarısı çıkmadığını sınar.
