@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.7.1
+// @version      1.7.2
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
-// @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Servisinize gelen konsültasyon isteklerini listeler. Hiçbir veriyi dışarı göndermez.
+// @description  Hasta listesindeki (tümü ya da seçtiğiniz) hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Servisinize gelen konsültasyon isteklerini listeler. Hiçbir veriyi dışarı göndermez.
 // @match        https://farabidoktor.ktu.edu.tr/*
 // @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.min.js#sha256=1fc294eefda602e591a06c1d5af361cae23756b5a334fc2421d5f9accce038e5
 // @require      https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/kutuphane/pdf.worker.min.js#sha256=99732130603cd4980f009a29a38a86373b43ffb9ae22c35ec85440f311ceddfc
@@ -61,7 +61,7 @@
   const TARAMA_GUN = 3;          // her güncellemede son kaç günün raporları okunur
   const TABLO_GUN = 7;           // seyir tablosunda en fazla kaç gün
   const BEKLEME_MS = 400;
-  const K = { tema: 'tema', ozetTablo: 'ozetTablo', ozetGorunum: 'ozetGorunum', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi', gelenKons: 'gelenKons', gorulenKons: 'gorulenKons', bilinenKons: 'bilinenKons', konsIzle: 'gelenKonsIzle' };
+  const K = { tema: 'tema', ozetTablo: 'ozetTablo', ozetGorunum: 'ozetGorunum', hasta: 'hasta:', takip: 'takipListesi', dr: 'doktorFiltre', tur: 'raporTurleri', oto: 'otoDakika', bildirilen: 'bildirilen', sonGun: 'sonGuncelleme', otoAc: 'otoAcilis', font: 'yaziTipi', boyut: 'yaziBoyutu', otoAcGun: 'otoAcilisGunu', acGunc: 'acilistaGuncelle', bildirimDuzey: 'bildirimDuzeyi', sonOto: 'sonOtoKontrol', ntfyAcik: 'ntfyAcik', ntfyKanal: 'ntfyKanal', sorun: 'sonSorunlar', kilit: 'guncellemeKilidi', gelenKons: 'gelenKons', gorulenKons: 'gorulenKons', bilinenKons: 'bilinenKons', konsIzle: 'gelenKonsIzle', secimModu: 'secimModu', haric: 'haricListe', yenile: 'listeYenilendi' };
   // Varsayılan olarak okunmayacak rapor türleri (Ayarlar'dan değiştirilebilir)
   const VARSAYILAN_KAPALI = /EP[İI]KR[İI]Z|ONAM|ANAMNEZ|REÇETE|RECETE/i;
   // İlaç/diyet okunan raporlar: ilaç raporu, ilaç gözlem, hemşire gözlem kağıdı, bakım planı… (büyük/küçük harf fark etmez)
@@ -270,8 +270,9 @@
   function hepsiniSil() { for (const k of gmList()) gmDel(k); }
 
   /* =================== hasta listesi sayfası =================== */
-  function listedekiHastalar() {
-    return [...document.querySelectorAll('.hasta-karti')].map(el => {
+  function listedekiHastalar(kok) {
+    if (!kok && tazeKartlar) return tazeKartlar;
+    return [...(kok || document).querySelectorAll('.hasta-karti')].map(el => {
       const btn = [...el.querySelectorAll('[onclick]')].find(b => /resmiRaporModalAc/.test(b.getAttribute('onclick')));
       const m = btn && unHtml(btn.getAttribute('onclick')).match(/resmiRaporModalAc\(\s*["']([^"']+)["']/);
       const pill = (el.querySelector('.mn-pill')?.textContent || '').trim();
@@ -281,6 +282,36 @@
     }).filter(Boolean);
   }
   const listeSayfasiMi = () => !!document.querySelector('.hasta-karti');
+
+  // Hasta listesini sayfayı yenilemeden, aynı adresten yeniden okur (yeni yatanlar, taburcular, yeni anahtarlar).
+  // Okunamazsa null döner; o zaman sayfadaki (eski) liste kullanılır.
+  let tazeKartlar = null;
+  async function tazeListeAl() {
+    const html = await getText(location.href.split('#')[0]);
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const liste = listedekiHastalar(doc);
+    if (!liste.length) return null;
+    tazeKartlar = liste;
+    return liste;
+  }
+
+  // Takip edilen hastalar: "oto" modunda listedeki herkes (doktor süzgecine uyan, hariç tutulmayan);
+  // "elle" modunda işaretlenenler. Eskiden elle seçim yapmış kullanıcı elle modunda kalır.
+  if (!gmGet(K.secimModu, '')) gmSet(K.secimModu, takipListesi().size ? 'elle' : 'oto');
+  const secimModu = () => gmGet(K.secimModu, 'oto');
+  const haricListe = () => new Set(gmGet(K.haric, []));
+  function otoTakip(liste) {
+    const dr = gmGet(K.dr, ''), haric = haricListe();
+    return new Set(liste.filter(h => (!dr || h.dr === dr) && !haric.has(h.id)).map(h => h.id));
+  }
+  // Oto modda takip listesini güncel listeye eşitler; süzgeç ya da hariç tutma ile çıkan (listede duran) hastanın verisi silinir.
+  function takipEsitle(liste) {
+    if (secimModu() !== 'oto' || !liste.length) return takipListesi();
+    const yeni = otoTakip(liste), listede = new Set(liste.map(h => h.id));
+    for (const id of takipListesi()) if (!yeni.has(id) && listede.has(id)) gmDel(K.hasta + id);
+    takipKaydet(yeni);
+    return yeni;
+  }
 
   // Listede artık görünmeyen takip hastalarını taburcu say (liste tam yüklüyse)
   function taburcuKontrol(liste) {
@@ -1312,7 +1343,7 @@
   function kapat() { app.remove(); app = null; fabGuncelle(); }
   function ac() {
     eskileriSil();
-    if (listeSayfasiMi()) taburcuKontrol(listedekiHastalar());
+    if (listeSayfasiMi()) { taburcuKontrol(listedekiHastalar()); takipEsitle(listedekiHastalar()); }
     if (!takipListesi().size && listeSayfasiMi()) S.gorunum = 'sec';
     app = document.createElement('div'); app.id = 'ht-app'; app.lang = 'tr';
     app.dataset.font = gmGet(K.font, 'okunakli');
@@ -1364,7 +1395,7 @@
     b.textContent = S.calisiyor ? 'Güncelleniyor…' : 'Güncelle';
     const pr = app.querySelector('#ht-prog'); if (pr) pr.style.width = S.calisiyor ? Math.max(4, Math.round((S.oran || 0) * 100)) + '%' : '0';
     const dk = gmGet(K.oto, 0);
-    const otoBilgi = dk > 0 && listeSayfasiMi() ? ` · otomatik takip açık, sonraki kontrol ${new Date(gmGet(K.sonOto, Date.now()) + dk * 60000).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : '';
+    const otoBilgi = dk > 0 && listeSayfasiMi() && otoSonraki ? ` · otomatik takip açık, sonraki kontrol ${new Date(otoSonraki).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` : '';
     app.querySelector('#ht-durum').innerHTML = S.calisiyor ? esc(S.ilerleme) : (son ? `Son güncelleme ${new Date(son).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Henüz güncellenmedi') + otoBilgi;
   }
   function cizListe() {
@@ -1380,7 +1411,7 @@
     const hs = hastalar().filter(h => !h.taburcu);
     const konsKutu = () => { const kk = v.querySelector('#ht-kpi-kons'); if (kk) kk.onclick = kk.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return; e.preventDefault(); S.gorunum = 'kons'; S.secili = null; ciz(); }; };
     const konsKpi = () => gmGet(K.konsIzle, true) ? `<div class="${gorulmemisKons().length ? 'k' : 'i'} tik" id="ht-kpi-kons" role="button" tabindex="0" title="Gelen konsültasyonları aç"><b>${bekleyenKons().length}</b><span>bekleyen konsültasyon${gorulmemisKons().length ? ` · ${gorulmemisKons().length} yeni` : ''}</span></div>` : '';
-    if (!hs.length) { v.innerHTML = (konsKpi() ? `<div class="kpi">${konsKpi()}</div>` : '') + `<div class="empty">Takipte hasta yok. <b>Hasta seçimi</b> sekmesinden takip edeceğiniz hastaları seçip <b>Güncelle</b>'ye basın.</div>`; konsKutu(); return; }
+    if (!hs.length) { v.innerHTML = (konsKpi() ? `<div class="kpi">${konsKpi()}</div>` : '') + `<div class="empty">Takipte hasta yok. ${secimModu() === 'oto' ? 'Listedeki hastalar her güncellemede kendiliğinden eklenir; <b>Güncelle</b>\'ye basın ya da <b>Hasta seçimi</b> sekmesindeki süzgece bakın.' : '<b>Hasta seçimi</b> sekmesinden takip edeceğiniz hastaları seçip <b>Güncelle</b>\'ye basın.'}</div>`; konsKutu(); return; }
     const satirlar = hs.map(h => {
       const { liste, seri } = uyarilar(h);
       const p = pod(h);
@@ -1718,22 +1749,43 @@
   function cizSecim(v) {
     const liste = listedekiHastalar();
     if (!liste.length) { v.innerHTML = `<div class="empty">Hasta seçimi servisinizin <b>hasta listesi</b> sayfasında yapılır. O sayfayı açıp tekrar deneyin.</div>`; return; }
-    const takip = takipListesi();
+    const oto = secimModu() === 'oto';
+    const takip = oto ? takipEsitle(liste) : takipListesi();
     const doktorlar = [...new Set(liste.map(h => h.dr))].sort((a, b) => a.localeCompare(b, 'tr'));
     const dr = gmGet(K.dr, '');
     const gorunen = liste.filter(h => !dr || h.dr === dr).sort((a, b) => (parseInt(a.oda) || 999) - (parseInt(b.oda) || 999));
-    v.innerHTML = `<h1>Hasta seçimi</h1><p class="sub">Takip edeceğiniz hastaları işaretleyin; seçim hatırlanır. Güncelle her seçili hasta için son ${TARAMA_GUN} günün raporlarını okur, daha önce okunanları atlar.</p>
+    const dk = gmGet(K.oto, 0);
+    v.innerHTML = `<h1>Hasta seçimi</h1>
+      <div class="card"><div style="padding:10px 14px">
+        <label class="row" style="padding:3px 0"><input type="radio" name="ht-mod" value="oto" ${oto ? 'checked' : ''}> <b>Listedeki tüm hastaları otomatik takip et</b></label>
+        <label class="row" style="padding:3px 0"><input type="radio" name="ht-mod" value="elle" ${oto ? '' : 'checked'}> Hastaları kendim seçeyim</label>
+        <p class="mu" style="margin:6px 0 0">${oto ? `Hasta listesi her güncellemede portaldan yeniden okunur: yeni yatan hasta kendiliğinden eklenir, listeden çıkan taburcu sayılır. Doktor süzgeci seçerseniz yalnız o doktorun hastaları takip edilir. İstemediğiniz hastanın işaretini kaldırın, o hasta dışarıda kalır.${dk > 0 ? ` Otomatik kontrol: ${dk === 60 ? 'saat başı' : dk + ' dakikada bir'}.` : ' <b>Otomatik kontrol kapalı</b>, Ayarlar\'dan "Saat başı"nı seçin.'}` : `Takip edeceğiniz hastaları işaretleyin; seçim hatırlanır. Güncelle her seçili hasta için son ${TARAMA_GUN} günün raporlarını okur, daha önce okunanları atlar.`}</p>
+      </div></div>
       <div class="row" style="margin-bottom:10px"><select id="ht-dr"><option value="">Tüm doktorlar (${liste.length})</option>${doktorlar.map(d => `<option ${d === dr ? 'selected' : ''}>${esc(d)}</option>`).join('')}</select>
-      <button class="btn" id="ht-hepsi">Görünenlerin hepsini seç</button><button class="btn" id="ht-hic">Seçimi temizle</button><span class="mu" id="ht-say">${takip.size} hasta seçili</span></div>
+      ${oto ? (haricListe().size ? `<button class="btn" id="ht-haric-sil">Dışarıda bırakılanları geri al (${haricListe().size})</button>` : '') : `<button class="btn" id="ht-hepsi">Görünenlerin hepsini seç</button><button class="btn" id="ht-hic">Seçimi temizle</button>`}<span class="mu" id="ht-say">${takip.size} hasta ${oto ? 'takipte' : 'seçili'}</span></div>
       <div class="card">${gorunen.map(h => `<label class="sel"><input type="checkbox" data-id="${esc(h.id)}" ${takip.has(h.id) ? 'checked' : ''}><span class="oda">${esc(h.oda || '—')}</span><span><b>${esc(h.ad)}</b><br><span class="mu">${esc(h.dr)}</span></span><span class="mu">${hastaAl(h.id) ? 'okundu' : ''}</span></label>`).join('')}</div>`;
+    v.querySelectorAll('input[name="ht-mod"]').forEach(r => r.onchange = () => {
+      gmSet(K.secimModu, r.value);
+      if (r.value === 'oto') { if (!gmGet(K.oto, 0)) { gmSet(K.oto, 60); otoKur(); } takipEsitle(liste); }
+      ciz();
+    });
     v.querySelector('#ht-dr').onchange = e => { gmSet(K.dr, e.target.value); ciz(); };
     v.querySelectorAll('input[data-id]').forEach(c => c.onchange = () => {
+      const id = c.dataset.id;
+      if (oto) {
+        const hr = haricListe();
+        if (c.checked) hr.delete(id); else hr.add(id);
+        gmSet(K.haric, [...hr]);
+        const t = takipEsitle(liste); v.querySelector('#ht-say').textContent = `${t.size} hasta takipte`; cizListe();
+        return;
+      }
       const t = takipListesi();
-      if (c.checked) t.add(c.dataset.id); else { t.delete(c.dataset.id); gmDel(K.hasta + c.dataset.id); }
+      if (c.checked) t.add(id); else { t.delete(id); gmDel(K.hasta + id); }
       takipKaydet(t); v.querySelector('#ht-say').textContent = `${t.size} hasta seçili`; cizListe();
     });
-    v.querySelector('#ht-hepsi').onclick = () => { const t = takipListesi(); gorunen.forEach(h => t.add(h.id)); takipKaydet(t); ciz(); };
-    v.querySelector('#ht-hic').onclick = () => { for (const id of takipListesi()) gmDel(K.hasta + id); takipKaydet(new Set()); ciz(); };
+    const hs = v.querySelector('#ht-haric-sil'); if (hs) hs.onclick = () => { gmDel(K.haric); takipEsitle(liste); ciz(); };
+    const hp = v.querySelector('#ht-hepsi'); if (hp) hp.onclick = () => { const t = takipListesi(); gorunen.forEach(h => t.add(h.id)); takipKaydet(t); ciz(); };
+    const hc = v.querySelector('#ht-hic'); if (hc) hc.onclick = () => { for (const id of takipListesi()) gmDel(K.hasta + id); takipKaydet(new Set()); ciz(); };
   }
 
   /* ---------- ayarlar ---------- */
@@ -1946,10 +1998,21 @@
   async function guncelle(sessiz) {
     if (S.calisiyor) return;
     if (!listeSayfasiMi()) { if (/dr_hasta_listesi/.test(location.pathname)) { sorunlar = {}; sorunEkle('liste'); sorunKaydet(0); if (app) ciz(); } return; }
-    const liste = listedekiHastalar();
     sorunlar = {};
+    let liste = listedekiHastalar(document);
+    try {
+      const taze = await tazeListeAl();
+      if (taze) liste = taze;
+      else if (sessiz && !document.hasFocus() && !(app && S.gorunum === 'hasta')) {
+        // Liste sayfanın içinden okunamadı: sekme arka plandaysa sayfayı yenile, yenilenince güncelleme kendiliğinden başlar
+        gmSet(K.yenile, Date.now()); location.reload(); return;
+      }
+    } catch (e) {
+      if (e.sorun === 'oturum') { sorunEkle('oturum'); sorunKaydet(0); bildirimGonder(new Set(gmGet(K.bildirilen, [])), sessiz); fabGuncelle(); if (app) ciz(); return; }
+      S.log.push(`Hasta listesi yeniden okunamadı (${e.message}); sayfadaki liste kullanıldı`);
+    }
     taburcuKontrol(liste);
-    const takip = takipListesi();
+    const takip = takipEsitle(liste);
     const secili = liste.filter(h => takip.has(h.id));
     if (!secili.length) {
       await gelenKonsGuncelle(m => S.log.push(m)); konsBildir(sessiz); fabGuncelle();
@@ -1963,7 +2026,7 @@
       return;
     }
     const onceKritik = new Set(gmGet(K.bildirilen, []));
-    S.log = [`${new Date().toLocaleString('tr-TR')} · ${secili.length} hasta`];
+    S.log = [`${new Date().toLocaleString('tr-TR')} · ${secili.length} hasta${secimModu() === 'oto' ? ` (listedeki ${liste.length} hastadan, otomatik)` : ''}`];
     let i = 0, toplam = 0;
     try {
       S.ilerleme = 'Gelen konsültasyonlar okunuyor'; if (app) cizDurum();
@@ -2040,11 +2103,21 @@
       telefonaUyar(`${yeniSatir.length} yeni bulgu${kritikVar ? ', kritik değer var' : ''}. Ayrıntı için portala bakın.`, kritikVar ? 'high' : 'default');
     }
   }
-  let otoZamanlayici = null;
+  // Otomatik kontrol saate hizalıdır: "Saat başı" = 09:00, 10:00…; "30 dakikada bir" = :00 ve :30.
+  // Arka plandaki sekmede zamanlayıcılar yavaşlayabildiği ve bilgisayar uykudan dönebildiği için her 30 sn'de saate bakılır.
+  let otoZamanlayici = null, otoSonraki = 0;
+  function sonrakiDilim(dk, t) { const d = new Date(t); d.setSeconds(0, 0); d.setMinutes(Math.floor(d.getMinutes() / dk) * dk + dk); return d.getTime(); }
   function otoKur() {
-    clearInterval(otoZamanlayici);
+    clearInterval(otoZamanlayici); otoSonraki = 0;
     const dk = gmGet(K.oto, 0);
-    if (dk > 0 && listeSayfasiMi()) { gmSet(K.sonOto, Date.now()); otoZamanlayici = setInterval(() => { gmSet(K.sonOto, Date.now()); guncelle(true); }, dk * 60000); }
+    if (!(dk > 0) || !listeSayfasiMi()) return;
+    otoSonraki = sonrakiDilim(dk, Date.now());
+    otoZamanlayici = setInterval(() => {
+      if (Date.now() < otoSonraki) return;
+      otoSonraki = sonrakiDilim(dk, Date.now());
+      gmSet(K.sonOto, Date.now());
+      guncelle(true);
+    }, 30000);
   }
 
   function otomatikAc() {
@@ -2064,7 +2137,11 @@
   let deneme = 0;
   const bekle = setInterval(() => {
     deneme++;
-    if (listeSayfasiMi()) { clearInterval(bekle); otomatikAc(); }
+    if (listeSayfasiMi()) {
+      clearInterval(bekle); otoKur();
+      if (Date.now() - gmGet(K.yenile, 0) < 5 * 60000) { gmDel(K.yenile); guncelle(true); }
+      else otomatikAc();
+    }
     else if (deneme > 20) {
       clearInterval(bekle);
       if (/dr_hasta_listesi/.test(location.pathname) && takipListesi().size) { sorunlar = {}; sorunEkle('liste'); sorunKaydet(0); fabGuncelle(); }

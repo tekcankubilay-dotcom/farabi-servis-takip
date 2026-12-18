@@ -52,7 +52,7 @@ const hastaListesi = `<!doctype html><html><body>${[1,2,3].map(i => `<div class=
     if (u.pathname === '/dr_konsultasyon_listesi/' + TOKEN) return r.fulfill({ contentType: 'text/html', body: listeSayfasi() });
     return r.fulfill({ status: 404, body: '' });
   });
-  await page.addInitScript(() => { window.__bildirim = []; window.GM_notification = o => window.__bildirim.push(o); localStorage.setItem('htk:otoAcilis', '"kapali"'); });
+  await page.addInitScript(() => { window.__bildirim = []; window.GM_notification = o => window.__bildirim.push(o); localStorage.setItem('htk:otoAcilis', '"kapali"'); localStorage.setItem('htk:secimModu', '"elle"'); });
   await page.goto(KOK + '/dr_hasta_listesi/x');
   await page.addScriptTag({ content: betik });
   await page.click('#ht-fab');
@@ -112,7 +112,7 @@ const hastaListesi = `<!doctype html><html><body>${[1,2,3].map(i => `<div class=
     return r.fulfill({ status: 404, body: '' });
   });
   await oto.clock.install();
-  await oto.addInitScript(() => { window.__bildirim = []; window.GM_notification = o => window.__bildirim.push(o); localStorage.setItem('htk:otoAcilis', '"kapali"'); localStorage.setItem('htk:otoDakika', '30'); localStorage.setItem('htk:bilinenKons', '["A1","A2"]'); });
+  await oto.addInitScript(() => { window.__bildirim = []; window.GM_notification = o => window.__bildirim.push(o); localStorage.setItem('htk:otoAcilis', '"kapali"'); localStorage.setItem('htk:secimModu', '"elle"'); localStorage.setItem('htk:otoDakika', '30'); localStorage.setItem('htk:bilinenKons', '["A1","A2"]'); });
   await oto.goto(KOK + '/dr_hasta_listesi/x');
   await oto.addScriptTag({ content: betik });
   await oto.clock.runFor(31 * 60000);
