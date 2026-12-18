@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Farabi Servis Takip (kişisel)
 // @namespace    hasta-takip-kisisel
-// @version      1.7.0
+// @version      1.7.1
 // @updateURL    https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @downloadURL  https://raw.githubusercontent.com/tekcankubilay-dotcom/farabi-servis-takip/main/farabi-servis-takip.user.js
 // @description  Hasta listesinde seçtiğiniz hastaların laboratuvar, mikrobiyoloji, BT ve MR raporlarını okur, bu bilgisayarda saklar; sabah özeti, uyarılar ve seyir tablosu gösterir. Servisinize gelen konsültasyon isteklerini listeler. Hiçbir veriyi dışarı göndermez.
@@ -147,7 +147,16 @@
     if (/<input[^>]+type=["']password["']/i.test(t) && !/data-tur|hasta-karti|stream_pdf_proxy|pdf\.js/i.test(t)) throw oturumHatasi();
     return t;
   }
-  async function getBytes(url) { const r = await fetch(url, { credentials: 'include', cache: 'no-store' }); if (!r.ok) { const e = new Error(`PDF indirilemedi, HTTP ${r.status}`); e.sorun = 'pdf'; throw e; } return new Uint8Array(await r.arrayBuffer()); }
+  // İlk 1 KB içinde "%PDF-" imzası var mı (bazı PDF'lerin başında boşluk/BOM olabilir)
+  function pdfImzasiVar(b) { const n = Math.min(b.length - 4, 1024); for (let i = 0; i < n; i++) if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46 && b[i + 4] === 0x2d) return true; return false; }
+  async function getBytes(url) {
+    const r = await fetch(url, { credentials: 'include', cache: 'no-store' });
+    if (!r.ok) { const e = new Error(`PDF indirilemedi, HTTP ${r.status}`); e.sorun = 'pdf'; throw e; }
+    const b = new Uint8Array(await r.arrayBuffer());
+    // Hastane rapor sunucusu (ör. Oracle Reports) PDF yerine hata sayfası gönderebilir: bu portal yapısı değişikliği değildir
+    if (!pdfImzasiVar(b)) { const e = new Error('rapor sunucusu PDF yerine hata sayfası gönderdi'); e.sorun = 'sunucu'; throw e; }
+    return b;
+  }
 
   // "70 - 100", "<5", ">60", "0.67-1.17" → [alt, üst]
   function refAralik(ref) {
@@ -290,12 +299,15 @@
     kartYok: 'Hastaların rapor listesinde hiç rapor kartı bulunamadı',
     pdfAdres: 'Raporlarda PDF adresi bulunamadı',
     pdf: 'PDF indirilemedi ya da açılamadı',
+    sunucu: 'Hastane rapor sunucusu bazı raporlar için PDF yerine hata sayfası gönderdi (portalda da açılmıyor olabilir)',
+    pdfYok: 'Bazı raporların PDF dosyası yok (ör. kolonoskopi, holter); bunlar okunmaz',
     tablo: 'Laboratuvar raporu açıldı ama sonuç tablosu ayrıştırılamadı',
     rapListe: 'Hastanın rapor listesi açılamadı',
     pdfjs: 'PDF okuma kütüphanesi (pdf.js) yüklenemedi',
     oturum: 'Portal oturumu kapanmış; yeniden giriş yapılmalı',
     kons: 'Gelen konsültasyon listesi okunamadı',
   };
+  const BILGI_SORUN = new Set(['sunucu', 'pdfYok']);
   let sorunlar = {};
 
   const sorunEkle = (tur, ayrinti) => { const x = sorunlar[tur] = sorunlar[tur] || { n: 0, ornek: [] }; x.n++; if (ayrinti && x.ornek.length < 3 && !x.ornek.includes(ayrinti)) x.ornek.push(ayrinti); };
@@ -428,6 +440,9 @@
     // en az bir sayısal sonuç ya da birkaç metin sonuç yoksa tablo sayma
     return testler.some(t => t.v != null) || testler.length >= 2 ? testler : [];
   }
+  // Lab raporu beklenmeyen bir kartta PDF adresi bulunamaması portal sorunu değil, raporun PDF'i yok demektir
+  const labKartiMi = k => !METIN_RAPORU.test(`${k.tur} ${k.baslik}`) && (/LAB/i.test(k.sablon || '') || /biyok|hemogram|hematoloj|kan say|koag|gaz|idrar|kimya/i.test(`${k.tur} ${k.baslik}`));
+  const sorunTuru = (e, k) => { const t = e.sorun || 'pdfAdres'; return t === 'pdfAdres' && !labKartiMi(k) ? 'pdfYok' : t; };
   async function raporOku(kart) {
     if (typeof pdfjsLib === 'undefined') { const e = new Error('pdf.js yok'); e.sorun = 'pdfjs'; throw e; }
     const bytes = await getBytes(await pdfAdresiBul(kart.url));
@@ -526,12 +541,11 @@
         const r = await raporOku(k);
         if (k.raporNo && h.raporlar[k.raporNo] && h.raporlar[k.raporNo].tur === k.tur && h.raporlar[k.raporNo].baslik === k.baslik) delete h.raporlar[k.raporNo];   // eski anahtar biçimi
         h.raporlar[kartAnahtar(k)] = r; okunan++;
-        const metinRaporu = METIN_RAPORU.test(`${k.tur} ${k.baslik}`);
-        const labBekleniyor = !metinRaporu && (/LAB/i.test(k.sablon || '') || /biyok|hemogram|hematoloj|kan say|koag|gaz|idrar|kimya/i.test(`${k.tur} ${k.baslik}`));
+        const labBekleniyor = labKartiMi(k);
         if (r.testler) S.labOkunan = (S.labOkunan || 0) + 1;
         if (labBekleniyor && !r.testler && !['mikro', 'rad', 'ameliyat', 'kons'].includes(raporSinifi(r))) { sorunEkle('tablo', k.baslik); log(`${hasta.oda || '—'}: ${k.baslik} tablo ayrıştırılamadı, ham metin saklandı`); }
       }
-      catch (e) { sorunEkle(e.sorun || 'pdfAdres', k.baslik); log(`${hasta.oda || '—'}: ${k.baslik} okunamadı (${e.message})`); }
+      catch (e) { sorunEkle(sorunTuru(e, k), k.baslik); log(`${hasta.oda || '—'}: ${k.baslik} okunamadı (${e.message})`); }
       await sleep(BEKLEME_MS);
     }
     h.guncelleme = Date.now();
@@ -1271,7 +1285,8 @@
   function fabGuncelle() {
     const k = hastalar().filter(h => !h.taburcu).reduce((s, h) => s + sayac(uyarilar(h).liste).k, 0);
     const s = gmGet(K.sorun, null);
-    const sorunVar = s && s.liste && Object.keys(s.liste).length;
+    // Hastane kaynaklı (sunucu hata sayfası, PDF'siz rapor) sorunlar tek başına uyarı rozeti çıkarmaz
+    const sorunVar = s && s.liste && Object.keys(s.liste).some(k => !BILGI_SORUN.has(k));
     const ky = gmGet(K.konsIzle, true) ? gorulmemisKons().length : 0;
     fab.innerHTML = 'Takip' + (k ? `<b>${k}</b>` : '') + (ky ? `<b style="background:#2563eb" title="${ky} yeni konsültasyon isteği">K${ky}</b>` : '') + (sorunVar ? '<b style="background:#a15c00" title="Son güncellemede okunamayan veriler var">!</b>' : '');
   }
